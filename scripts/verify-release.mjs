@@ -14,7 +14,11 @@ const packageDirectories = ENGINE_PACKAGE_DIRECTORIES
 // The rule-set JSON Schema ships in the rules archive; the release workflow attaches that copy to the GitHub release.
 const RULE_SET_SCHEMA_ENTRY = 'schema/billing-rule-set.schema.json'
 const releaseVersion = readFileSync('VERSION', 'utf8').trim()
-const privateRegistry = 'https://npm.cognovis.de'
+const publicRegistry = 'https://npm.cognovis.de'
+const defaultPublishedRegistry = 'https://git.cognovis.de/api/packages/cognovis/npm/'
+const registryFlag = process.argv.find((arg) => arg.startsWith('--registry='))
+const publishedRegistry = (registryFlag ? registryFlag.slice('--registry='.length) : defaultPublishedRegistry).replace(/\/+$/, '')
+const expectPublicRing = publishedRegistry === publicRegistry
 const workspaceManifest = JSON.parse(readFileSync('package.json', 'utf8'))
 if (workspaceManifest.version !== releaseVersion) {
   throw new Error(`workspace package.json version ${workspaceManifest.version} does not match VERSION ${releaseVersion}`)
@@ -44,8 +48,8 @@ for (const directory of packageDirectories) {
   if (manifest.version !== releaseVersion) throw new Error(`${manifest.name} metadata is not release-ready.`)
   const manifestViolations = engineManifestViolations(manifest)
   if (manifestViolations.length > 0) throw new Error(`${manifest.name} must stay Apache-2.0 without a cognovis SDK: ${manifestViolations.join('; ')}`)
-  if (manifest.publishConfig?.registry !== privateRegistry || manifest.publishConfig?.access !== 'public') {
-    throw new Error(`${manifest.name} must publish publicly to ${privateRegistry}.`)
+  if (manifest.publishConfig?.registry !== publicRegistry || manifest.publishConfig?.access !== 'public') {
+    throw new Error(`${manifest.name} must keep publishConfig promotable to ${publicRegistry}.`)
   }
   const dependencies = Object.keys(manifest.dependencies ?? {}).sort()
   if (JSON.stringify(dependencies) !== JSON.stringify(expectedDependencies[manifest.name])) throw new Error(`${manifest.name} dependency direction changed.`)
@@ -94,12 +98,12 @@ if (process.argv.includes('--published')) {
     let metadata
     let packed
     try {
-      metadata = JSON.parse(execFileSync('npm', ['view', specifier, '--json', `--registry=${privateRegistry}`], { encoding: 'utf8' }))
-      packed = JSON.parse(execFileSync('npm', ['pack', specifier, '--json', '--pack-destination', publishedDirectory, `--registry=${privateRegistry}`], { encoding: 'utf8' }))
+      metadata = JSON.parse(execFileSync('npm', ['view', specifier, '--json', `--registry=${publishedRegistry}/`, `--@cognovis:registry=${publishedRegistry}/`], { encoding: 'utf8' }))
+      packed = JSON.parse(execFileSync('npm', ['pack', specifier, '--json', '--pack-destination', publishedDirectory, `--registry=${publishedRegistry}/`, `--@cognovis:registry=${publishedRegistry}/`], { encoding: 'utf8' }))
     } catch (error) {
       throw new Error(`Authenticated registry verification failed for ${specifier}.`, { cause: error })
     }
-    if (metadata.version !== releaseVersion || typeof metadata.dist?.tarball !== 'string' || !metadata.dist.tarball.startsWith(privateRegistry)) {
+    if (metadata.version !== releaseVersion || typeof metadata.dist?.tarball !== 'string' || !metadata.dist.tarball.startsWith(`${publishedRegistry}/`)) {
       throw new Error(`Authenticated metadata or tarball location is invalid for ${specifier}.`)
     }
     if (!Array.isArray(packed) || packed[0]?.filename === undefined) throw new Error(`Authenticated tarball retrieval failed for ${specifier}.`)
@@ -116,12 +120,12 @@ if (process.argv.includes('--published')) {
       if (!localContent.equals(publishedContent)) throw new Error(`Published tarball content differs at ${specifier}:${entry}.`)
     }
     const encodedName = encodeURIComponent(manifest.name)
-    for (const url of [`${privateRegistry}/${encodedName}`, metadata.dist.tarball]) {
+    for (const url of [`${publishedRegistry}/${encodedName}`, metadata.dist.tarball]) {
       const anonymousStatus = execFileSync('curl', ['-sS', '-o', '/dev/null', '-w', '%{http_code}', url], { encoding: 'utf8' })
-      if (manifest.publishConfig?.access === 'public') {
+      if (expectPublicRing) {
         if (anonymousStatus !== '200') throw new Error(`Anonymous registry access returned ${anonymousStatus} for public package ${url}.`)
-      } else if (anonymousStatus !== '401' && anonymousStatus !== '403') {
-        throw new Error(`Anonymous registry access returned ${anonymousStatus} for ${url}.`)
+      } else if (anonymousStatus !== '401' && anonymousStatus !== '403' && anonymousStatus !== '404') {
+        throw new Error(`Anonymous registry access returned ${anonymousStatus} for restricted package ${url}.`)
       }
     }
   }

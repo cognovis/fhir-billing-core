@@ -1084,21 +1084,25 @@ instead of regenerating metadata from outdated resources. The tracked
 pipeline forces offline terminology resolution, rejects the prohibited remote
 host, and fails on Publisher QA errors. FHIR publication remains outside this
 repository workflow. npm packages are published
-to `https://npm.cognovis.de` with `publishConfig.access` `public` by the GitHub
+to the private internal Forgejo npm registry (`restricted` ring) by the GitHub
 Actions release workflow (`.github/workflows/release.yml`), which runs on a
-pushed `v<version>` tag and needs the repository secrets `NPM_TOKEN` (publish
-token for `npm.cognovis.de`) and `PACKAGE_REGISTRY_READ_TOKEN` (installs
-`ccore`). The workflow's `build` job tests, packs and runs the packed consumers
-without any secret; its `publish` job holds both secrets, runs no repository or
-dependency code, and publishes only archives whose sha256 equals the one `build`
-recorded at packing. Pull requests and pushes to `main` run
-`.github/workflows/validate.yml`.
+pushed `v<version>` tag and needs the repository secrets
+`FORGEJO_NPM_PUBLISH_TOKEN` (publish token for the private registry) and
+`FORGEJO_NPM_READ_TOKEN` (installs `ccore` and reads dist-tags). Packed
+manifests keep `publishConfig.registry` (`https://npm.cognovis.de`) and
+`publishConfig.access` (`public`) unchanged so the exact same tarballs can later
+be promoted to `https://npm.cognovis.de` without repacking. The workflow's
+`build` job tests, packs and runs the packed consumers without any secret; its
+`publish` job holds both secrets, runs no repository or dependency code, and
+publishes only archives whose sha256 equals the one `build` recorded at packing.
+Pull requests and pushes to `main` run `.github/workflows/validate.yml`.
 Each package declares a fresh per-version `publishConfig.tag`. The release
 workflow passes that tag explicitly, verifies all existing npm pointers remain
 unchanged, and creates the GitHub release with `--latest=false`, verifying the
 previous latest release is preserved. An npm release does not publish an IG.
 `bun scripts/verify-release.mjs --published` verifies authenticated metadata,
-tarball retrieval, and anonymous HTTP 200 for those public units.
+tarball retrieval, and anonymous denial on the private registry (pass
+`--registry=https://npm.cognovis.de` to verify promoted public packages).
 
 ## License
 
