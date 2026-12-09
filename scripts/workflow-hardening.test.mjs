@@ -79,7 +79,7 @@ jobs:
       - run: uv tool install --no-build cognovis-core-tools
 `
     assert.deepEqual(workflowViolations('release.yml', inherited), [
-      'release.yml job build: NPM_TOKEN is bound for the whole job or workflow; bind it to the publish step only',
+      'release.yml job build: publish token is bound for the whole job or workflow; bind it to the publish step only',
       'release.yml job build: "npm ci" runs build or dependency code in a job that reads a secret',
       'release.yml job build: "uv tool install --force cognovis-core-tools" runs build or dependency code in a job that reads a secret',
     ])
@@ -126,14 +126,14 @@ jobs:
     ])
   })
 
-  it('requires the hash check in an earlier step and NPM_TOKEN bound to steps only', () => {
+  it('requires the hash check in an earlier step and publish tokens bound to steps only', () => {
     const sameStep = `
 jobs:
   publish:
     steps:
       - name: Publish then check
         env:
-          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}
+          FORGEJO_NPM_PUBLISH_TOKEN: \${{ secrets.FORGEJO_NPM_PUBLISH_TOKEN }}
         run: |
           ccore release publish-npm "$SDK_TARBALL"
           printf '%s  %s\\n' "$SDK_SHA256" "$SDK_TARBALL" | sha256sum --check --strict
@@ -145,13 +145,13 @@ jobs:
 jobs:
   publish:
     env:
-      NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}
+      FORGEJO_NPM_PUBLISH_TOKEN: \${{ secrets.FORGEJO_NPM_PUBLISH_TOKEN }}
     steps:
       - run: printf '%s  %s\\n' "$SDK_SHA256" "$SDK_TARBALL" | sha256sum --check --strict
       - run: ccore release publish-npm "$SDK_TARBALL"
 `
     assert.deepEqual(workflowViolations('release.yml', inherited), [
-      'release.yml job publish: NPM_TOKEN is bound for the whole job or workflow; bind it to the publish step only',
+      'release.yml job publish: publish token is bound for the whole job or workflow; bind it to the publish step only',
     ])
   })
 

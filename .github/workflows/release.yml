@@ -1,12 +1,16 @@
-# Release the three engine packages (@cognovis/fhir-billing-types, -rules, -engine) to npm.cognovis.de.
+# Release the three engine packages (@cognovis/fhir-billing-types, -rules, -engine)
+# to the private Forgejo npm registry (restricted ring). Public promotion to
+# https://npm.cognovis.de happens separately without repacking, so the packed
+# manifests keep publishConfig.registry = https://npm.cognovis.de and
+# publishConfig.access = public.
 # @cognovis/fhir-billing-sdk is published from cognovis/chp since 0.37.1 and never from here.
 #
 # Triggered by a pushed v<semver> tag, or manually to retry an existing tag.
 # The packages are packed once and published through the ccore release guard
-# (`ccore release publish-npm`), which checks name, version, registry host
-# allow-list and access ring and runs no lifecycle scripts. That is why the
-# engine manifest guard (Apache-2.0, no cognovis SDK dependency) runs here as an
-# explicit step before packing.
+# (`ccore release publish-npm --registry ... --access-ring restricted`), which
+# checks name, version, registry host allow-list and access ring and runs no
+# lifecycle scripts. That is why the engine manifest guard (Apache-2.0, no
+# cognovis SDK dependency) runs here as an explicit step before packing.
 # The same tarballs are then attached to the GitHub release for the tag, with
 # the rule-set JSON Schema billing-rule-set.schema.json taken from the packed
 # rules archive (cognovis/fhir-billing-core#16).
@@ -14,12 +18,12 @@
 # Two jobs keep the publish credentials away from code the build executes.
 # `build` runs the tests, packs once and runs the packed consumers, which
 # install the packed archives outside the lockfile; it holds no secret and only
-# a read token. `publish` holds NPM_TOKEN and the
-# write token, runs no repository or dependency code, and publishes only the
+# a read token. `publish` holds FORGEJO_NPM_READ_TOKEN and FORGEJO_NPM_PUBLISH_TOKEN
+# (step-scoped), runs no repository or dependency code, and publishes only the
 # archives whose sha256 equals the one `build` recorded when it packed them.
 #
-# The registry is the private Verdaccio on npm.cognovis.de, not the public npm
-# registry, so npm provenance attestations do not apply.
+# The registry is the private Forgejo npm registry on git.cognovis.de, not the
+# public npm registry, so npm provenance attestations do not apply.
 
 name: Release NPM packages
 
@@ -42,8 +46,10 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-  # The only host the publish job may hand the publish token to.
-  RELEASE_REGISTRY_HOST: npm.cognovis.de
+  # Packed manifests stay byte-for-byte promotable to public npm.cognovis.de.
+  PUBLIC_PACKAGE_REGISTRY_HOST: npm.cognovis.de
+  # Private internal Forgejo npm registry targeted by this workflow (restricted ring).
+  INTERNAL_REGISTRY_URL: https://git.cognovis.de/api/packages/cognovis/npm/
   # jq filter of a usable npm dist-tags snapshot: one object of tag -> exact version, with latest.
   VALID_DIST_TAGS: 'type == "object" and length > 0 and (.latest | type == "string") and all(.[]; type == "string" and test("^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$"))'
 
@@ -90,7 +96,7 @@ jobs:
           for manifest in packages/types/package.json packages/rules/package.json packages/engine/package.json; do
             registry=$(jq -r .publishConfig.registry "$manifest")
             host=${registry#https://}
-            test "${host%/}" = "$RELEASE_REGISTRY_HOST"
+            test "${host%/}" = "$PUBLIC_PACKAGE_REGISTRY_HOST"
           done
 
       # Bun runs the test suite and the engine manifest guard.
@@ -160,14 +166,12 @@ jobs:
           ref: ${{ inputs.release_tag || github.ref }}
           persist-credentials: false
 
-      # registry-url writes an npmrc that hands NODE_AUTH_TOKEN to this host
-      # only; the publish step is the only step that sets NODE_AUTH_TOKEN.
+      # No registry-url here: credentials are written per step into a 0600
+      # temporary userconfig scoped to git.cognovis.de/api/packages/cognovis/npm/.
       - name: Install verified Node runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: lts/*
-          registry-url: https://npm.cognovis.de
-          scope: '@cognovis'
 
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
@@ -175,21 +179,26 @@ jobs:
           version: latest
 
       - name: Install ccore
-        continue-on-error: true
         env:
-          UV_INDEX_COGNOVIS_USERNAME: malte
-          UV_INDEX_COGNOVIS_PASSWORD: ${{ secrets.PACKAGE_REGISTRY_READ_TOKEN }}
+          UV_INDEX_COGNOVIS_USERNAME: cognovis-npm-read
+          UV_INDEX_COGNOVIS_PASSWORD: ${{ secrets.FORGEJO_NPM_READ_TOKEN }}
         run: |
+          set -euo pipefail
+          test -n "$UV_INDEX_COGNOVIS_PASSWORD" || { echo "::error::FORGEJO_NPM_READ_TOKEN is required to install cognovis-library."; exit 1; }
           uv tool install \
             --force \
             --refresh \
             --no-build \
             --index cognovis=https://git.cognovis.de/api/packages/cognovis/pypi/simple \
-            cognovis-core-tools || true
+            cognovis-library
           uv tool dir --bin >> "$GITHUB_PATH"
 
       - name: Verify ccore publishing capability
-        run: ccore release publish-npm --help > /dev/null
+        run: |
+          set -euo pipefail
+          help_text="$(ccore release publish-npm --help)"
+          printf '%s\n' "$help_text" | grep -q -- '--registry'
+          printf '%s\n' "$help_text" | grep -q -- '--access-ring'
 
       - name: Receive the packed archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -223,8 +232,15 @@ jobs:
           printf 'TYPES_TARBALL=%s\nRULES_TARBALL=%s\nENGINE_TARBALL=%s\nSCHEMA_FILE=%s\n' "$TYPES_TARBALL" "$RULES_TARBALL" "$ENGINE_TARBALL" "$SCHEMA_FILE" >> "$GITHUB_ENV"
 
       - name: Verify explicit immutable publication tag
+        env:
+          FORGEJO_NPM_READ_TOKEN: ${{ secrets.FORGEJO_NPM_READ_TOKEN }}
         run: |
           set -euo pipefail
+          test -n "$FORGEJO_NPM_READ_TOKEN" || { echo "::error::FORGEJO_NPM_READ_TOKEN is required to inspect Forgejo dist-tags."; exit 1; }
+          userconfig="$(mktemp "$RUNNER_TEMP/npmrc-read.XXXXXX")"
+          trap 'rm -f "$userconfig"' EXIT
+          chmod 600 "$userconfig"
+          printf '//git.cognovis.de/api/packages/cognovis/npm/:_authToken=%s\n' "$FORGEJO_NPM_READ_TOKEN" > "$userconfig"
           release_version=${RELEASE_TAG#v}
           dist_tag=$(jq -er '.publishConfig.tag' packages/engine/package.json)
           case "$dist_tag" in
@@ -234,7 +250,9 @@ jobs:
           for package_name in types rules engine; do
             manifest="packages/$package_name/package.json"
             test "$(jq -er '.publishConfig.tag' "$manifest")" = "$dist_tag"
-            npm view "@cognovis/fhir-billing-$package_name" dist-tags --json --prefer-online --registry=https://npm.cognovis.de > "$RUNNER_TEMP/$package_name-tags-before.json"
+            npm view "@cognovis/fhir-billing-$package_name" dist-tags --json --prefer-online \
+              --registry="$INTERNAL_REGISTRY_URL" --@cognovis:registry="$INTERNAL_REGISTRY_URL" --userconfig "$userconfig" \
+              > "$RUNNER_TEMP/$package_name-tags-before.json"
             # A usable snapshot is one JSON object of tag -> exact version with a latest entry; anything else stops before publishing.
             jq -e "$VALID_DIST_TAGS" "$RUNNER_TEMP/$package_name-tags-before.json" > /dev/null
             mapped_version=$(jq -r --arg tag "$dist_tag" '.[$tag] // empty' "$RUNNER_TEMP/$package_name-tags-before.json")
@@ -244,10 +262,15 @@ jobs:
 
       - name: Publish packages through the ccore guard
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          FORGEJO_NPM_PUBLISH_TOKEN: ${{ secrets.FORGEJO_NPM_PUBLISH_TOKEN }}
         run: |
           set -euo pipefail
-          test -n "$NODE_AUTH_TOKEN" || { echo "::error::The NPM_TOKEN secret for npm.cognovis.de is required."; exit 1; }
+          test -n "$FORGEJO_NPM_PUBLISH_TOKEN" || { echo "::error::FORGEJO_NPM_PUBLISH_TOKEN for the private Forgejo npm registry is required."; exit 1; }
+          userconfig="$(mktemp "$RUNNER_TEMP/npmrc-publish.XXXXXX")"
+          trap 'rm -f "$userconfig"' EXIT
+          chmod 600 "$userconfig"
+          printf '//git.cognovis.de/api/packages/cognovis/npm/:_authToken=%s\n' "$FORGEJO_NPM_PUBLISH_TOKEN" > "$userconfig"
+          export NPM_CONFIG_USERCONFIG="$userconfig"
           publish_package() {
             package_name=$1
             tarball=$2
@@ -255,18 +278,30 @@ jobs:
             mkdir -p "$guard_root"
             cp "packages/$package_name/package.json" "$guard_root/package.json"
             git -C "$guard_root" init --quiet
-            (cd "$guard_root" && ccore release publish-npm "$tarball" --tag "$NPM_DIST_TAG")
+            (cd "$guard_root" && ccore release publish-npm "$tarball" \
+              --registry "$INTERNAL_REGISTRY_URL" \
+              --access-ring restricted \
+              --tag "$NPM_DIST_TAG")
           }
           publish_package types "$TYPES_TARBALL"
           publish_package rules "$RULES_TARBALL"
           publish_package engine "$ENGINE_TARBALL"
 
       - name: Verify previous npm pointers are unchanged
+        env:
+          FORGEJO_NPM_READ_TOKEN: ${{ secrets.FORGEJO_NPM_READ_TOKEN }}
         run: |
           set -euo pipefail
+          test -n "$FORGEJO_NPM_READ_TOKEN" || { echo "::error::FORGEJO_NPM_READ_TOKEN is required to inspect Forgejo dist-tags."; exit 1; }
+          userconfig="$(mktemp "$RUNNER_TEMP/npmrc-read-after.XXXXXX")"
+          trap 'rm -f "$userconfig"' EXIT
+          chmod 600 "$userconfig"
+          printf '//git.cognovis.de/api/packages/cognovis/npm/:_authToken=%s\n' "$FORGEJO_NPM_READ_TOKEN" > "$userconfig"
           release_version=${RELEASE_TAG#v}
           for package_name in types rules engine; do
-            npm view "@cognovis/fhir-billing-$package_name" dist-tags --json --prefer-online --registry=https://npm.cognovis.de > "$RUNNER_TEMP/$package_name-tags-after.json"
+            npm view "@cognovis/fhir-billing-$package_name" dist-tags --json --prefer-online \
+              --registry="$INTERNAL_REGISTRY_URL" --@cognovis:registry="$INTERNAL_REGISTRY_URL" --userconfig "$userconfig" \
+              > "$RUNNER_TEMP/$package_name-tags-after.json"
             jq -e "$VALID_DIST_TAGS" "$RUNNER_TEMP/$package_name-tags-after.json" > /dev/null
             test "$(jq -er --arg tag "$NPM_DIST_TAG" '.[$tag]' "$RUNNER_TEMP/$package_name-tags-after.json")" = "$release_version"
             before=$(jq -Sc --arg tag "$NPM_DIST_TAG" 'del(.[$tag])' "$RUNNER_TEMP/$package_name-tags-before.json")

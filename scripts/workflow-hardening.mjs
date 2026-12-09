@@ -21,13 +21,19 @@ function steps(job) {
   return Array.isArray(job?.steps) ? job.steps : []
 }
 
+const PUBLISH_TOKEN_SECRETS = ['secrets.NPM_TOKEN', 'secrets.FORGEJO_NPM_PUBLISH_TOKEN']
+
+function referencesPublishToken(text) {
+  return PUBLISH_TOKEN_SECRETS.some((secret) => text.includes(secret))
+}
+
 /**
  * The violations of one workflow:
  * - no `run:` pipes a downloaded script into a shell;
  * - a job that reads a repository secret runs no build or dependency code and no local action;
  * - every `actions/checkout` in a job that reads a secret or may write contents sets `persist-credentials: false`;
  * - every action outside the `actions/` organisation is pinned by a full commit SHA;
- * - NPM_TOKEN is bound to steps only, each after a step that ran `sha256sum --check` on the archives.
+ * - publish tokens (`NPM_TOKEN`, `FORGEJO_NPM_PUBLISH_TOKEN`) are bound to steps only, each after a step that ran `sha256sum --check` on the archives.
  */
 export function workflowViolations(name, text) {
   const workflow = Bun.YAML.parse(text)
@@ -39,8 +45,8 @@ export function workflowViolations(name, text) {
     const where = `${name} job ${jobName}`
     const holdsSecret = everyJobHoldsSecret || JSON.stringify(job).includes('secrets.')
     const writes = job?.permissions === undefined ? writesByDefault : job.permissions === 'write-all' || job.permissions?.contents === 'write'
-    if (JSON.stringify([workflow?.env ?? {}, job?.env ?? {}]).includes('secrets.NPM_TOKEN')) {
-      violations.push(`${where}: NPM_TOKEN is bound for the whole job or workflow; bind it to the publish step only`)
+    if (referencesPublishToken(JSON.stringify([workflow?.env ?? {}, job?.env ?? {}]))) {
+      violations.push(`${where}: publish token is bound for the whole job or workflow; bind it to the publish step only`)
     }
     // Only a check in an earlier, finished step counts: within one step the publish may run first.
     let hashesChecked = false
@@ -48,7 +54,7 @@ export function workflowViolations(name, text) {
       const label = step.name ?? step.uses ?? String(step.run ?? 'step').trim()
       if (typeof step.run === 'string' && PIPED_INSTALLER.test(step.run)) violations.push(`${where}: "${label}" pipes a download into a shell`)
       if (holdsSecret && typeof step.run === 'string' && runsBuildCode(step.run)) violations.push(`${where}: "${label}" runs build or dependency code in a job that reads a secret`)
-      if (JSON.stringify(step).includes('secrets.NPM_TOKEN') && !hashesChecked) violations.push(`${where}: "${label}" publishes before a sha256sum --check of the archives`)
+      if (referencesPublishToken(JSON.stringify(step)) && !hashesChecked) violations.push(`${where}: "${label}" publishes before a sha256sum --check of the archives`)
       if (typeof step.run === 'string' && /\bsha256sum\s+--check\b/.test(step.run)) hashesChecked = true
       if (holdsSecret && typeof step.uses === 'string' && step.uses.startsWith('./')) violations.push(`${where}: ${step.uses} runs repository code in a job that reads a secret`)
       if (typeof step.uses === 'string') {
