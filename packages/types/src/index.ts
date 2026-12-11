@@ -11,7 +11,7 @@ export {
   type R4Resource,
 } from './generated.js'
 
-export const BILLING_CORE_VERSION = '0.44.0' as const
+export const BILLING_CORE_VERSION = '0.45.0' as const
 export const BILLING_RULE_SEMANTIC_MAJOR = 4 as const
 export const BILLING_RULE_PAYLOAD_SCHEMA_VERSION = 2 as const
 export const BILLING_ARTIFACT_KIND_SYSTEM = 'https://fhir.cognovis.de/billing-core/sid/artifact-kind' as const
@@ -219,9 +219,19 @@ export type BillingFactValue =
   | readonly BillingFactValue[]
   | { readonly [key: string]: BillingFactValue }
 
+/**
+ * A rule's counting scope: the case's counting window of `window` and `subject`, optionally divided by a
+ * sub-subject `site` (cognovis/fhir-billing-core#45). `site` names the line fact that states the sites a
+ * line is performed on (such as a tooth, a jaw or a quadrant), as one non-empty string or a non-empty list
+ * of unique non-empty strings, plain or in a `known` billing-fact envelope. A site-scoped rule counts and
+ * compares only the lines of the window that share a site; a line it reads without such a value makes the
+ * rule `COUNTING_SCOPE_UNAVAILABLE`. Core gives site keys no meaning beyond equality. Only the classes in
+ * `BILLING_SITE_SCOPED_CLASSES` of the rules package take a site.
+ */
 export interface BillingCountingScope {
   window: string
   subject: string
+  site?: string
 }
 
 export interface BillingCountingWindow {

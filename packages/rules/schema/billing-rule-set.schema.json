@@ -146,7 +146,7 @@
         "properties": {
           "selector": { "$ref": "#/$defs/selector" },
           "maximum": { "description": "Largest permitted quantity, a non-negative number.", "type": "number", "minimum": 0 },
-          "countingScope": { "$ref": "#/$defs/countingScope" },
+          "countingScope": { "$ref": "#/$defs/siteCountingScope" },
           "exceptWhen": { "$ref": "#/$defs/exceptWhen" },
           "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
         },
@@ -172,11 +172,14 @@
         "properties": {
           "selector": { "$ref": "#/$defs/selector" },
           "excluded": { "description": "Codes that may not be billed with a selected code; literal codes, no \"*\".", "$ref": "#/$defs/codeSelector" },
-          "countingScope": { "$ref": "#/$defs/countingScope" },
+          "countingScope": { "$ref": "#/$defs/siteCountingScope" },
           "exceptWhen": { "$ref": "#/$defs/exceptWhen" },
           "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
         },
-        "examples": [{ "selector": { "codes": ["A100"] }, "excluded": { "codes": ["A200", "A201"] }, "countingScope": { "window": "day", "subject": "patient" } }]
+        "examples": [
+          { "selector": { "codes": ["A100"] }, "excluded": { "codes": ["A200", "A201"] }, "countingScope": { "window": "day", "subject": "patient" } },
+          { "selector": { "codes": ["A100"] }, "excluded": { "codes": ["A200"] }, "countingScope": { "window": "day", "subject": "patient", "site": "service.site" } }
+        ]
       },
       "companion-required": {
         "description": "Require a configured companion code.",
@@ -185,7 +188,7 @@
         "properties": {
           "selector": { "$ref": "#/$defs/selector" },
           "required": { "description": "Codes of which one must be billed with a selected code; literal codes, no \"*\".", "$ref": "#/$defs/codeSelector" },
-          "countingScope": { "$ref": "#/$defs/countingScope" },
+          "countingScope": { "$ref": "#/$defs/siteCountingScope" },
           "exceptWhen": { "$ref": "#/$defs/exceptWhen" },
           "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
         },
@@ -447,7 +450,7 @@
             "else": { "not": { "required": ["factor"] } }
           },
           "scopeAxes": { "description": "Facts named as keys that must each hold one of the listed values for the rule to apply; an unavailable fact makes the outcome indeterminate.", "$ref": "#/$defs/alternationMap" },
-          "countingScope": { "$ref": "#/$defs/countingScope" },
+          "countingScope": { "$ref": "#/$defs/siteCountingScope" },
           "exceptWhen": { "$ref": "#/$defs/exceptWhen" },
           "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
         },
@@ -509,7 +512,18 @@
       "required": ["window", "subject"],
       "properties": {
         "window": { "description": "The counting window, such as day, quarter or year.", "$ref": "#/$defs/nonEmptyString" },
-        "subject": { "description": "What is counted per window, such as patient.", "$ref": "#/$defs/nonEmptyString" }
+        "subject": { "description": "What is counted per window, such as patient.", "$ref": "#/$defs/nonEmptyString" },
+        "site": { "description": "Not allowed: this class decides each line on its own or on case facts, so a site would change nothing.", "not": {} }
+      }
+    },
+    "siteCountingScope": {
+      "description": "Optional: the counting window and subject, such as quarter and patient, optionally divided by a sub-subject site.",
+      "type": "object",
+      "required": ["window", "subject"],
+      "properties": {
+        "window": { "description": "The counting window, such as day, quarter or year.", "$ref": "#/$defs/nonEmptyString" },
+        "subject": { "description": "What is counted per window, such as patient.", "$ref": "#/$defs/nonEmptyString" },
+        "site": { "description": "Optional: the line fact naming the sites a line is performed on (such as a tooth, jaw or quadrant), one string or a list of unique strings; the rule counts and compares only lines sharing a site, and a line it reads without readable sites makes it COUNTING_SCOPE_UNAVAILABLE.", "$ref": "#/$defs/nonEmptyString" }
       }
     },
     "exceptWhen": { "description": "Optional: the rule does not apply when the fact holds one of the values.", "$ref": "#/$defs/exception" },

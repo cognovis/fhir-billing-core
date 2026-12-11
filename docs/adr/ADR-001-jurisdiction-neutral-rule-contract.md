@@ -252,6 +252,24 @@ its own code, an exception would let a code outside the list pass, and a window
 would let another Account's lines decide it. A conditional list is a separate
 decision.
 
+cognovis/fhir-billing-core#45 adds a sub-subject site to the counting scope and
+a composition linter. A rule's `countingScope.site` names a line fact that states
+the sites a line is performed on; the classes that compare lines with each other
+(`quantity-limit`, `mutual-exclusion`, `companion-required`, `quota-degression`)
+then count and compare only lines sharing a site. Sites are opaque keys, so a
+tooth, a jaw or a quadrant needs no dental or country branch in Core: the rule
+author names the fact, and the host projects each line's sites into it. A line
+the rule reads without a readable site leaves the rule `needs-review`, because
+it could belong to any site. Payload schema 2 and rule semantic major 4 stay:
+an older evaluator ignores `site` and counts the whole window, which rejects
+more than intended for exclusions and limits but can accept a companion on
+another site, so a rule set using `site` needs engine 0.45.0 or later, as 0.7.1
+required for `"*"`. The linter (`lintBillingRuleComposition` in the rules
+package) checks a base rule set, overlays and contract rule sets statically
+beside the canonical decoder, so rule repositories share one implementation; it
+is IO-free and reports only certain findings; a command line that reads rule-set
+files around it, such as the SDK's `fhir-billing-check`, lives outside Core.
+
 cognovis/fhir-billing-core#131 states the native age in completed units. A
 completed coarser unit is not a finer count divided by a factor: a 34-month-old
 is 2 completed years, which converted are 24 months, so a month bound read

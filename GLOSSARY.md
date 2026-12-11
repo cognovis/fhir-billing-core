@@ -7,6 +7,18 @@ attachments, and versioned JSON payloads.
 
 ## Language
 
+**Site** (counting):
+A sub-subject a line is performed on, such as a tooth, a jaw or a quadrant,
+named by the line fact a rule's `countingScope.site` names. A site-scoped rule
+compares only lines that share a site; a line without a readable site leaves the
+rule `needs-review`. Core compares sites only for equality.
+_Avoid_: Location, body site (the FHIR element the host may project from)
+
+**Composition linter**:
+The IO-free static check of a base rule set, its overlays and contract rule sets
+(`lintBillingRuleComposition`) that reports certain contradictions, dead
+selectors, misbound layers and dominated overlay rules as typed findings.
+
 **Publisher-unvalued definition**:
 A catalog definition whose publisher explicitly assigns no valuation. Its unit
 price is unknown, including when the billing line supplies an amount.

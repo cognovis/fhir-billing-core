@@ -1,6 +1,6 @@
 {
   "name": "@cognovis/fhir-billing-types",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "type": "module",
   "license": "Apache-2.0",
   "sideEffects": false,
@@ -29,6 +29,6 @@
   "publishConfig": {
     "registry": "https://npm.cognovis.de",
     "access": "public",
-    "tag": "fbc-37-billing-0-44-0"
+    "tag": "fbc-45-billing-0-45-0"
   }
 }

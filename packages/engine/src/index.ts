@@ -486,6 +486,8 @@ function evaluateRule(rule: BillingRule, input: BillingCase): RuleFinding[] {
   // Without a counting scope the scoped lines are the case lines, so the selected lines are those found above.
   const lines = rule.parameters.countingScope === undefined ? applicable : scoped.filter((line) => selectorMatches(line, rule.parameters) && !modifierExempts(line, modifierExceptions))
   if (lines.length === 0) return []
+  const site = (rule.parameters.countingScope as BillingCountingScope | undefined)?.site
+  if (site !== undefined) return evaluateSited(rule, input, lines, scoped, site)
   const lineScoped = lineScopedFact(rule)
   if (lineScoped !== undefined) {
     const perLine = evaluatePerLine(rule, input, lines, scoped, lineScoped)
@@ -494,8 +496,11 @@ function evaluateRule(rule: BillingRule, input: BillingCase): RuleFinding[] {
   return evaluateLines(rule, input, lines, scoped)
 }
 
-/** The rule's `requiredFacts` and `exceptWhen` gates, then its class, over the given lines and facts. */
-function evaluateLines(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[], scoped: readonly BillingLine[]): RuleFinding[] {
+/**
+ * The findings of the rule's `requiredFacts` and `exceptWhen` gates over the case facts: `undefined` when
+ * both pass, `[]` when the exception exempts the rule, else the gate's `needs-review` finding.
+ */
+function gateFindings(rule: BillingRule, input: BillingCase): RuleFinding[] | undefined {
   for (const factName of rule.requiredFacts ?? []) {
     if (!resolveFact(input, factName).available) return [reviewFinding('REQUIRED_FACT_UNAVAILABLE', rule, { fact: factName })]
   }
@@ -505,7 +510,96 @@ function evaluateLines(rule: BillingRule, input: BillingCase, lines: readonly Bi
     if (!fact.available) return [reviewFinding('RULE_EXCEPTION_UNAVAILABLE', rule, { fact: exception.fact })]
     if (exception.valueIn.some((value) => Object.is(value, fact.value))) return []
   }
-  return evaluateClass(rule, input, lines, scoped)
+  return undefined
+}
+
+/**
+ * Whether the case lies in a quota's `scopeAxes`: `undefined` when it does, `[]` when an axis rules the
+ * quota out, else the `needs-review` finding of an axis that cannot be read.
+ */
+function quotaScopeFindings(rule: BillingRule, input: BillingCase): RuleFinding[] | undefined {
+  const scopeAxes = rule.parameters.scopeAxes as Readonly<Record<string, readonly FactPrimitive[]>> | undefined
+  for (const axis of Object.keys(scopeAxes ?? {}).sort()) {
+    const fact = resolveFact(input, axis)
+    if (!fact.available) return [reviewFinding('QUOTA_DEGRESSION_INDETERMINATE', rule, { fact: axis })]
+    const values = factValues(fact.value)
+    if (values === UNANSWERABLE) return [reviewFinding('QUOTA_DEGRESSION_INDETERMINATE', rule, { fact: axis })]
+    if (!alternationMatches(values, scopeAxes![axis]!)) return []
+  }
+  return undefined
+}
+
+/** The rule's `requiredFacts` and `exceptWhen` gates, then its class, over the given lines and facts. */
+function evaluateLines(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[], scoped: readonly BillingLine[]): RuleFinding[] {
+  return gateFindings(rule, input) ?? evaluateClass(rule, input, lines, scoped)
+}
+
+/**
+ * The sites a line states in its fact `name`: one non-empty string, or a non-empty list of unique
+ * non-empty strings, plain or in a `known` billing-fact envelope. `undefined` for anything else.
+ */
+function lineSites(line: BillingLine, name: string): readonly string[] | undefined {
+  if (line.facts === undefined || !Object.hasOwn(line.facts, name)) return undefined
+  let value: unknown = line.facts[name]
+  if (isBillingFact(value)) {
+    if (value.state !== 'known') return undefined
+    value = value.value
+  }
+  const sites: unknown = typeof value === 'string' ? [value] : value
+  if (!Array.isArray(sites) || sites.length === 0) return undefined
+  // Array.from visits holes, which some would skip.
+  if (Array.from(sites).some((site) => typeof site !== 'string' || !site) || new Set(sites).size !== sites.length) return undefined
+  return sites as readonly string[]
+}
+
+/** The window lines, besides its selected lines, that a site-scoped rule compares: the excluded or required codes. */
+function counterpartLines(rule: BillingRule, scoped: readonly BillingLine[]): readonly BillingLine[] {
+  const key = rule.class === 'mutual-exclusion' ? 'excluded' : rule.class === 'companion-required' ? 'required' : undefined
+  if (key === undefined) return []
+  const selector = rule.parameters[key] as { system?: string; codes: readonly string[] }
+  return scoped.filter((line) => (selector.system === undefined || selector.system === line.code.system) && selector.codes.includes(line.code.code))
+}
+
+/**
+ * A site-scoped rule (cognovis/fhir-billing-core#45): its class runs once per site, in the order the
+ * window's lines first name the sites, over the selected and counterpart lines performed on that site, so
+ * lines on different sites never meet. The gates, and a quota's `scopeAxes`, are read first, so a rule that
+ * does not apply asks for no site. A finding on a line names the site in `details.site`; a finding
+ * repeated by several sites is reported once. A selected or counterpart line without readable sites makes
+ * the rule `COUNTING_SCOPE_UNAVAILABLE` for that line and decides nothing else, because the line could
+ * belong to any site.
+ */
+function evaluateSited(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[], scoped: readonly BillingLine[], site: string): RuleFinding[] {
+  const gated = gateFindings(rule, input) ?? (rule.class === 'quota-degression' ? quotaScopeFindings(rule, input) : undefined)
+  if (gated !== undefined) return gated
+  const selected = new Set(lines)
+  const counterparts = new Set(counterpartLines(rule, scoped))
+  const relevant = scoped.filter((line) => selected.has(line) || counterparts.has(line))
+  const scope = rule.parameters.countingScope as BillingCountingScope
+  const sites = new Map<BillingLine, readonly string[]>()
+  const unavailable: RuleFinding[] = []
+  for (const line of relevant) {
+    const stated = lineSites(line, site)
+    if (stated === undefined) unavailable.push({ reason: { code: 'COUNTING_SCOPE_UNAVAILABLE', ruleId: rule.id, lineId: line.id, details: { window: scope.window, subject: scope.subject, site } }, effect: 'needs-review' })
+    else sites.set(line, stated)
+  }
+  if (unavailable.length > 0) return unavailable
+  const keys = new Set(relevant.flatMap((line) => sites.get(line)!))
+  const output: RuleFinding[] = []
+  const reported = new Set<string>()
+  for (const key of keys) {
+    const at = (line: BillingLine) => sites.get(line)!.includes(key)
+    const siteLines = lines.filter(at)
+    if (siteLines.length === 0) continue
+    for (const finding of evaluateClass(rule, input, siteLines, relevant.filter(at))) {
+      const sited = finding.reason.lineId === undefined ? finding : { ...finding, reason: { ...finding.reason, details: { ...finding.reason.details, site: key } } }
+      const identity = `${sited.effect}\u0000${canonicalizeJson(sited.reason)}`
+      if (reported.has(identity)) continue
+      reported.add(identity)
+      output.push(sited)
+    }
+  }
+  return output
 }
 
 /** The classes that decide each line on one named fact, and that fact: they read line facts. */
@@ -757,14 +851,8 @@ function evaluateClass(rule: BillingRule, input: BillingCase, lines: readonly Bi
       return violated ? findings(lines.map((line) => reason('PROVIDER_NOT_ELIGIBLE', rule, line, { fact: provider.fact, polarity: provider.polarity }))) : []
     }
     case 'quota-degression': {
-      const scopeAxes = parameters.scopeAxes as Readonly<Record<string, readonly FactPrimitive[]>> | undefined
-      for (const axis of Object.keys(scopeAxes ?? {}).sort()) {
-        const fact = resolveFact(input, axis)
-        if (!fact.available) return [reviewFinding('QUOTA_DEGRESSION_INDETERMINATE', rule, { fact: axis })]
-        const values = factValues(fact.value)
-        if (values === UNANSWERABLE) return [reviewFinding('QUOTA_DEGRESSION_INDETERMINATE', rule, { fact: axis })]
-        if (!alternationMatches(values, scopeAxes![axis]!)) return []
-      }
+      const outside = quotaScopeFindings(rule, input)
+      if (outside !== undefined) return outside
       const threshold = parameters.threshold as { stated: boolean; quantity?: number }
       const adjustment = parameters.adjustment as { stated: boolean; factor?: string }
       const unstated: RuleFinding[] = []
