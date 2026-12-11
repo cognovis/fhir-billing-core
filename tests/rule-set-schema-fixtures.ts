@@ -368,6 +368,7 @@ export const RULE_SET_FIXTURES: readonly RuleSetFixture[] = [
   accept('fact source', withFactSource(FACT_SOURCE)),
   accept('fact source of known absence', withFactSource({ fact: 'patient.flag', from: 'patient', path: 'extension(\'https://example.invalid/flag\')', valueAs: 'boolean-present', absent: 'known-absent' })),
   accept('fact source per billed code', withFactSource({ fact: 'encounter.covered', from: 'encounter', path: "type.coding('https://example.invalid/types')", perBilledCode: { system: SYNTHETIC_SYSTEM } })),
+  accept('fact source of a line ChargeItem', withFactSource({ fact: 'line.site', from: 'charge-item', path: "bodysite.coding('https://example.invalid/sites')" })),
   accept('fact source of a group member', withFactSource({ fact: 'provider.pairing', from: 'performer-role', path: "specialty.coding('https://example.invalid/members')", valueAs: 'group-member', groupPath: "code.coding('https://example.invalid/groups')" })),
   accept('fact source path of 32 steps', withFactSource({ ...FACT_SOURCE, path: thirtyTwoSteps })),
   accept('fact source path whose url holds dots and parentheses', withFactSource({ ...FACT_SOURCE, path: "extension('https://example.invalid/a.b(c)').value" })),

@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.46.0] - 2026-12-11
+
+### Added
+
+- `BILLING_FACT_SOURCE_ORIGINS`, the decoder and the JSON Schema accept the
+  fact-source origin `charge-item`: the line's own ChargeItem, so a rule set
+  can declare a line fact such as the site in `ChargeItem.bodysite` and ship
+  its code system without Core naming one. The group-member form stays bound
+  to `performer-role` (cognovis/fhir-billing-core#53).
+
+### Changed
+
+- A site-scoped rule reads its `requiredFacts` and `exceptWhen` per selected
+  line when a selected line states one of those facts: the line's value takes
+  the place of the case fact, an exempt line is not counted, and a line whose
+  gate fact cannot be read gets the gate finding on that line yet still counts
+  on its site. Before, the gates were read once on the case facts, so one
+  tooth's exception could exempt another tooth. A case whose lines state no
+  gate fact evaluates as before (cognovis/fhir-billing-core#53).
+
+### Fixed
+
+- The release workflow keeps GitHub's latest release in place: it marks the
+  previous latest release explicitly, creates the new release before uploading
+  its assets, logs the previous latest tag and checks it again after 30
+  seconds (cognovis/fhir-billing-core#40).
+
 ## [0.45.1] - 2026-12-11
 
 ### Fixed

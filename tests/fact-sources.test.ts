@@ -138,7 +138,7 @@ describe('fact-source declarations', () => {
   it('AC3: refuses the group-member form on any other from and every malformed variant', () => {
     const { groupPath: _groupPath, ...withoutGroupPath } = ELIGIBILITY_SOURCE
     const malformed: [string, unknown][] = [
-      ...(['patient', 'coverage', 'account', 'encounter', 'performer'] as const).map((from): [string, unknown] => [`from ${from}`, { ...ELIGIBILITY_SOURCE, from }]),
+      ...(['patient', 'coverage', 'account', 'encounter', 'performer', 'charge-item'] as const).map((from): [string, unknown] => [`from ${from}`, { ...ELIGIBILITY_SOURCE, from }]),
       ['missing groupPath', withoutGroupPath],
       ['groupPath without group-member', { ...ELIGIBILITY_SOURCE, valueAs: 'code' }],
       ['groupPath without valueAs', { fact: 'provider.eligibility', from: 'performer-role', path: ELIGIBILITY_SOURCE.path, groupPath: ELIGIBILITY_SOURCE.groupPath }],

@@ -560,18 +560,63 @@ function counterpartLines(rule: BillingRule, scoped: readonly BillingLine[]): re
   return scoped.filter((line) => (selector.system === undefined || selector.system === line.code.system) && selector.codes.includes(line.code.code))
 }
 
+/** The line's own values for the rule's gate facts, which take the place of the case facts; `undefined` when it states none. */
+function gateOverlay(rule: BillingRule, line: BillingLine): Record<string, BillingFactValue> | undefined {
+  const exception = rule.parameters.exceptWhen as { fact: string } | undefined
+  const overlay: Record<string, BillingFactValue> = {}
+  for (const gate of [...(rule.requiredFacts ?? []), ...(exception !== undefined ? [exception.fact] : [])]) {
+    if (line.facts !== undefined && Object.hasOwn(line.facts, gate)) overlay[gate] = line.facts[gate]!
+  }
+  return Object.keys(overlay).length > 0 ? overlay : undefined
+}
+
+/**
+ * The selected lines of a site-scoped rule that its gates leave to the class, and the gate findings of
+ * the others (cognovis/fhir-billing-core#53). When no line states a gate fact, the gates are read once
+ * on the case facts, as before. Otherwise each line's gates are read on its own facts before the case
+ * facts: an exempt line drops out, and a line whose gate cannot be read gets the gate finding on that
+ * line yet stays counted, so a sibling on its site is never passed on the guess that it does not apply.
+ */
+function sitedGates(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[]): { counted: readonly BillingLine[]; undecided: ReadonlySet<BillingLine>; findings: RuleFinding[] } {
+  const overlays = lines.map((line) => gateOverlay(rule, line))
+  if (overlays.every((overlay) => overlay === undefined)) {
+    const gated = gateFindings(rule, input)
+    return gated === undefined ? { counted: lines, undecided: new Set(), findings: [] } : { counted: [], undecided: new Set(), findings: gated }
+  }
+  const counted: BillingLine[] = []
+  const undecided = new Set<BillingLine>()
+  const findings: RuleFinding[] = []
+  for (const [index, line] of lines.entries()) {
+    const overlay = overlays[index]
+    const gated = gateFindings(rule, overlay === undefined ? input : { ...input, facts: { ...input.facts, ...overlay } })
+    if (gated === undefined) {
+      counted.push(line)
+    } else if (gated.length > 0) {
+      counted.push(line)
+      undecided.add(line)
+      findings.push(...gated.map((finding) => ({ ...finding, reason: { ...finding.reason, lineId: line.id } })))
+    }
+  }
+  return { counted, undecided, findings }
+}
+
 /**
  * A site-scoped rule (cognovis/fhir-billing-core#45): its class runs once per site, in the order the
  * window's lines first name the sites, over the selected and counterpart lines performed on that site, so
  * lines on different sites never meet. The gates, and a quota's `scopeAxes`, are read first, so a rule that
- * does not apply asks for no site. A finding on a line names the site in `details.site`; a finding
- * repeated by several sites is reported once. A selected or counterpart line without readable sites makes
- * the rule `COUNTING_SCOPE_UNAVAILABLE` for that line and decides nothing else, because the line could
- * belong to any site.
+ * does not apply asks for no site; the gates are read per line when a line states a gate fact
+ * ({@link sitedGates}). A finding on a line names the site in `details.site`; a finding repeated by
+ * several sites is reported once. A selected or counterpart line without readable sites makes the rule
+ * `COUNTING_SCOPE_UNAVAILABLE` for that line and decides nothing else, because the line could belong to
+ * any site.
  */
-function evaluateSited(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[], scoped: readonly BillingLine[], site: string): RuleFinding[] {
-  const gated = gateFindings(rule, input) ?? (rule.class === 'quota-degression' ? quotaScopeFindings(rule, input) : undefined)
-  if (gated !== undefined) return gated
+function evaluateSited(rule: BillingRule, input: BillingCase, selectedLines: readonly BillingLine[], scoped: readonly BillingLine[], site: string): RuleFinding[] {
+  const gates = sitedGates(rule, input, selectedLines)
+  if (gates.counted.length === 0) return gates.findings
+  const scopeAxes = rule.class === 'quota-degression' ? quotaScopeFindings(rule, input) : undefined
+  // A gate that cannot be read is reported before a quota's scope axes, as when the gates are read on the case.
+  if (scopeAxes !== undefined) return [...gates.findings, ...scopeAxes]
+  const lines = gates.counted
   const selected = new Set(lines)
   const counterparts = new Set(counterpartLines(rule, scoped))
   const relevant = scoped.filter((line) => selected.has(line) || counterparts.has(line))
@@ -583,15 +628,18 @@ function evaluateSited(rule: BillingRule, input: BillingCase, lines: readonly Bi
     if (stated === undefined) unavailable.push({ reason: { code: 'COUNTING_SCOPE_UNAVAILABLE', ruleId: rule.id, lineId: line.id, details: { window: scope.window, subject: scope.subject, site } }, effect: 'needs-review' })
     else sites.set(line, stated)
   }
-  if (unavailable.length > 0) return unavailable
+  if (unavailable.length > 0) return [...gates.findings, ...unavailable]
   const keys = new Set(relevant.flatMap((line) => sites.get(line)!))
-  const output: RuleFinding[] = []
+  const output: RuleFinding[] = [...gates.findings]
+  const undecidedIds = new Set([...gates.undecided].map((line) => line.id))
   const reported = new Set<string>()
   for (const key of keys) {
     const at = (line: BillingLine) => sites.get(line)!.includes(key)
     const siteLines = lines.filter(at)
     if (siteLines.length === 0) continue
     for (const finding of evaluateClass(rule, input, siteLines, relevant.filter(at))) {
+      // A line whose gate cannot be read is decided by its gate finding alone.
+      if (finding.reason.lineId !== undefined && undecidedIds.has(finding.reason.lineId)) continue
       const sited = finding.reason.lineId === undefined ? finding : { ...finding, reason: { ...finding.reason, details: { ...finding.reason.details, site: key } } }
       const identity = `${sited.effect}\u0000${canonicalizeJson(sited.reason)}`
       if (reported.has(identity)) continue
