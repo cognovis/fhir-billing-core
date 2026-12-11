@@ -711,9 +711,9 @@ Require a minimum total from named numeric evidence sources with individually bo
 
 ## Standalone evaluation and comparison
 
-A rule-set author can evaluate one rule set on synthetic cases without MIRA, a
-FHIR server, a catalog edition or a tenant, and diff the result against another
-engine. The library entry point is `evaluateConformanceCases({ ruleSet, cases })`
+A rule-set author can evaluate one rule set on synthetic cases without the
+Practice Workspace, a FHIR server, a catalog edition or a tenant, and diff the
+result against another engine. The library entry point is `evaluateConformanceCases({ ruleSet, cases })`
 in `@cognovis/fhir-billing-engine` (IO-free); the command-line tool
 `fhir-billing-check` is a `bin` of `@cognovis/fhir-billing-sdk` and reads files
 around the same function. This typed-case path does not load

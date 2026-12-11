@@ -29,8 +29,8 @@ Core or redistributing protected catalogs.
 - A country-specific calculation is decomposed into a generic Core algorithm and a country-owned instance before the engine can support it.
 - Missing, partial, unentitled, incompatible, or digest-mismatched required editions yield `needs-review`, never acceptance.
 - `@cognovis/fhir-billing-engine`, `@cognovis/fhir-billing-rules`, and `@cognovis/fhir-billing-types` remain IO-free: they contain no network, filesystem, FHIR-store query, source decoder, tenant selection, country branch, or writeback behavior.
-- `@cognovis/fhir-billing-sdk` is the FHIR-backed Billing Core package. It resolves authoritative billing snapshots through the ADR-009 canonical profile-bound client (`@cognovis/fhir-sdk/client`) rather than a caller-implemented transport or a second general FHIR client. It does not write FHIR; MIRA remains the sole conditional writer. Its optional host-owned persistence stores only versioned canonical reference artifacts, with codec/digest validation on restoration and current tenant authority checked per call. Database drivers and schema lifecycles stay with the host. Store-scoped generation fences prevent reuse after invalidation, including in-flight writes; storage failures remain misses.
-- Polaris may temporarily expose compatibility adapters but cannot retain a second evaluator authority after migration.
+- `@cognovis/fhir-billing-sdk` is the FHIR-backed Billing Core package. It resolves authoritative billing snapshots through the ADR-009 canonical profile-bound client (`@cognovis/fhir-sdk/client`) rather than a caller-implemented transport or a second general FHIR client. It does not write FHIR; the Practice Workspace remains the sole conditional writer. Its optional host-owned persistence stores only versioned canonical reference artifacts, with codec/digest validation on restoration and current tenant authority checked per call. Database drivers and schema lifecycles stay with the host. Store-scoped generation fences prevent reuse after invalidation, including in-flight writes; storage failures remain misses.
+- The cognovis Health Platform may temporarily expose compatibility adapters but cannot retain a second evaluator authority after migration.
 
 ## Implemented public contract
 
@@ -141,7 +141,7 @@ rule-set authors, never an admitted production verdict.
 
 Version 0.15.0 adds in-memory bundle evaluation to the SDK. A rule-set author
 evaluates cases written as FHIR resources through `evaluateBillingAccount`, the
-projection MIRA uses, without a FHIR server. `createBundleFhirClient` is the
+projection the Practice Workspace uses, without a FHIR server. `createBundleFhirClient` is the
 canonical client of `@cognovis/fhir-sdk/client` over a read-only in-memory
 transport that answers only the SDK's own reads and searches and fails any other
 search, so it is no second general FHIR client. `bundleEntitlementPolicy`
