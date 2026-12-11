@@ -1150,7 +1150,9 @@ be promoted to `https://npm.cognovis.de` without repacking. The workflow's
 `publish` job holds both secrets, runs no repository or dependency code, and
 publishes only archives whose sha256 equals the one `build` recorded at packing.
 Pull requests and pushes to `main` run `.github/workflows/validate.yml`.
-Each package declares a fresh per-version `publishConfig.tag`. The release
+Each package declares a fresh per-version `publishConfig.tag` that ends in the
+version with underscores (`fbc-47-billing-0_45_1`): Forgejo refuses a dist-tag
+it reads as a version, and it reads `fbc-45-billing-0-45-0` as one. The release
 workflow passes that tag explicitly, verifies all existing npm pointers remain
 unchanged, and creates the GitHub release with `--latest=false`, verifying the
 previous latest release is preserved. An npm release does not publish an IG.

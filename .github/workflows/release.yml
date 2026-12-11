@@ -243,8 +243,10 @@ jobs:
           printf '//git.cognovis.de/api/packages/cognovis/npm/:_authToken=%s\n' "$FORGEJO_NPM_READ_TOKEN" > "$userconfig"
           release_version=${RELEASE_TAG#v}
           dist_tag=$(jq -er '.publishConfig.tag' packages/engine/package.json)
+          # Forgejo refuses a dist-tag its version parser reads as a version, and it skips `word-`
+          # prefixes, so a tag ending in -<major>-<minor>-<patch> is refused; underscores are not.
           case "$dist_tag" in
-            *"-${release_version//./-}") ;;
+            *"-${release_version//./_}") ;;
             *) echo "::error::An explicit per-version npm tag is required."; exit 1 ;;
           esac
           for package_name in types rules engine; do
