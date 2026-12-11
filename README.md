@@ -1154,8 +1154,11 @@ Each package declares a fresh per-version `publishConfig.tag` that ends in the
 version with underscores (`fbc-47-billing-0_45_1`): Forgejo refuses a dist-tag
 it reads as a version, and it reads `fbc-45-billing-0-45-0` as one. The release
 workflow passes that tag explicitly, verifies all existing npm pointers remain
-unchanged, and creates the GitHub release with `--latest=false`, verifying the
-previous latest release is preserved. An npm release does not publish an IG.
+unchanged, and creates the GitHub release with `--latest=false`. GitHub
+otherwise moves its latest release to a new one, so the workflow first marks
+the previous latest release explicitly, creates the release in one request
+before uploading its assets, logs the previous latest tag, and checks again
+after 30 seconds that it is still latest. An npm release does not publish an IG.
 `bun scripts/verify-release.mjs --published` verifies authenticated metadata,
 tarball retrieval, and anonymous denial on the private registry (pass
 `--registry=https://npm.cognovis.de` to verify promoted public packages).

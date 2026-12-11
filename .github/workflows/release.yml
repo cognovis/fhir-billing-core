@@ -311,6 +311,11 @@ jobs:
             test "$before" = "$after"
           done
 
+      # GitHub keeps its latest release where it was (cognovis/fhir-billing-core#40, #49). v0.44.0 and
+      # v0.45.1 each became latest although created with --latest=false; GitHub recomputes a latest that
+      # no release was explicitly marked as, and `gh release create` with assets publishes in a second
+      # request. The step marks the previous latest explicitly, creates the release without assets in one
+      # request, uploads the assets, and checks the pointer again after a pause.
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -318,11 +323,22 @@ jobs:
           set -euo pipefail
           release_sha=$(git rev-parse "$RELEASE_TAG^{commit}")
           previous_latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)
+          previous_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/$previous_latest" --jq .tag_name)
+          echo "Previous latest release: $previous_tag ($previous_latest)" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$previous_latest" -f make_latest=true --jq .tag_name
           gh release create "$RELEASE_TAG" \
             --verify-tag \
             --latest=false \
             --target "$release_sha" \
             --title "$RELEASE_TAG" \
-            --notes "Release $RELEASE_TAG" \
-            "$TYPES_TARBALL" "$RULES_TARBALL" "$ENGINE_TARBALL" "$SCHEMA_FILE"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)" = "$previous_latest"
+            --notes "Release $RELEASE_TAG"
+          gh release upload "$RELEASE_TAG" "$TYPES_TARBALL" "$RULES_TARBALL" "$ENGINE_TARBALL" "$SCHEMA_FILE"
+          for pause in 0 30; do
+            sleep "$pause"
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)
+            if [ "$latest" != "$previous_latest" ]; then
+              echo "::error::GitHub latest release moved to $latest after ${pause}s, expected $previous_tag ($previous_latest)."
+              exit 1
+            fi
+          done
+          echo "Latest release after publishing: $previous_tag" | tee -a "$GITHUB_STEP_SUMMARY"
