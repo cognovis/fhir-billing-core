@@ -35,10 +35,10 @@ describe('release contracts', () => {
       'BILLING_RULE_SOURCE_KINDS', 'BILLING_SOURCE_PUBLICATION_DIGEST_SYSTEM',
     ])
     assert.deepEqual(Object.keys(await import('@cognovis/fhir-billing-rules')).sort(), [
-      'BILLING_INTERPRETABLE_UNITS', 'BILLING_RULE_CLASS_DEFINITIONS', 'BILLING_RULE_CLASS_SYSTEM', 'BILLING_RULE_PAYLOAD_SCHEMA_URI',
-      'BILLING_RULE_REASON_SYSTEM', 'BILLING_RULE_SET_ID_SYSTEM', 'BillingInputError', 'CORE_CANONICAL',
+      'BILLING_INTERPRETABLE_UNITS', 'BILLING_RULE_CLASS_DEFINITIONS', 'BILLING_RULE_CLASS_SYSTEM', 'BILLING_RULE_LINT_CODES', 'BILLING_RULE_PAYLOAD_SCHEMA_URI',
+      'BILLING_RULE_REASON_SYSTEM', 'BILLING_RULE_SET_ID_SYSTEM', 'BILLING_SITE_SCOPED_CLASSES', 'BillingInputError', 'CORE_CANONICAL',
       'admitBillingRuleSet', 'billingAdmittedConfiguredRulesDigest', 'billingAdmittedConfiguredRulesUnion', 'billingCatalogDefinitionDigest', 'billingCatalogEditionDigest', 'billingCatalogMemberSetDigest', 'billingCatalogSourceSetDigest', 'billingConfiguredRuleMembersDigest', 'billingRuleNamedCodes', 'billingRulePayloadDigest', 'billingRuleSetDigest',
-      'buildBillingLibrary', 'canonicalizeJson', 'compareUnitBearingValues', 'decodeBillingAdmission', 'decodeBillingLibrary', 'decodeBillingRuleSet', 'defineBillingRuleSet', 'encodeBillingAdmission', 'isGenericRuleClass', 'parseBillingFactSourcePath', 'sortRules',
+      'buildBillingLibrary', 'canonicalizeJson', 'compareUnitBearingValues', 'decodeBillingAdmission', 'decodeBillingLibrary', 'decodeBillingRuleSet', 'defineBillingRuleSet', 'encodeBillingAdmission', 'isGenericRuleClass', 'lintBillingRuleComposition', 'lintBillingRuleSet', 'parseBillingFactSourcePath', 'sortRules',
     ])
     assert.deepEqual(Object.keys(await import('@cognovis/fhir-billing-engine')).sort(), [
       'BILLING_CONFORMANCE_FORMAT', 'BILLING_CONFORMANCE_INPUT_INVALID', 'BILLING_ENGINE_CAPABILITY', 'BILLING_ENGINE_VERSION', 'BillingInputError',

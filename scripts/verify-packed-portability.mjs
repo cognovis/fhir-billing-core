@@ -63,20 +63,21 @@ if (missing.length > 0) throw new Error(`packed consumer is missing engine units
 
 // Public types a consumer needs to build inputs and read results, imported from the package roots.
 writeFileSync(join(scratch, 'consumer.ts'), `import type { AdmissionState, BillingCase, BillingLine, BillingRuleSet } from '@cognovis/fhir-billing-types'
-import { BillingInputError, defineBillingRuleSet } from '@cognovis/fhir-billing-rules'
+import { BillingInputError, defineBillingRuleSet, lintBillingRuleComposition, type BillingRuleLintReport } from '@cognovis/fhir-billing-rules'
 import { compileRuleSet, evaluateBillingCase } from '@cognovis/fhir-billing-engine'
+const lint: BillingRuleLintReport = lintBillingRuleComposition({ layers: [] })
 const line: BillingLine = { id: 'a', code: { system: 'https://example.invalid/synthetic', code: 'SYN-1' }, quantity: 1, unitPriceUnknown: true }
 const billingCase: BillingCase = { id: 'case', asOf: '2026-01-01', lines: [line], facts: {} }
 const admission: AdmissionState | undefined = undefined
 const ruleSet: BillingRuleSet | undefined = undefined
-export const surface = [billingCase, admission, ruleSet, BillingInputError, defineBillingRuleSet, compileRuleSet, evaluateBillingCase]
+export const surface = [billingCase, admission, ruleSet, lint, BillingInputError, defineBillingRuleSet, compileRuleSet, evaluateBillingCase]
 `)
 writeFileSync(join(scratch, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: 'NodeNext', moduleResolution: 'NodeNext', target: 'ES2022', skipLibCheck: false, types: [] }, files: ['consumer.ts'] }))
 execFileSync(process.execPath, [resolve(repository, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json'], { cwd: scratch, stdio: 'pipe' })
 
 writeFileSync(join(scratch, 'runner.mjs'), `import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { BILLING_RULE_PAYLOAD_SCHEMA_URI, BillingInputError, decodeBillingRuleSet, defineBillingRuleSet } from '@cognovis/fhir-billing-rules'
+import { BILLING_RULE_PAYLOAD_SCHEMA_URI, BillingInputError, decodeBillingRuleSet, defineBillingRuleSet, lintBillingRuleSet } from '@cognovis/fhir-billing-rules'
 import { compileRuleSet, evaluateBillingCase } from '@cognovis/fhir-billing-engine'
 import { BILLING_REASON_CODES } from '@cognovis/fhir-billing-types'
 const SYSTEM = 'https://example.invalid/synthetic'
@@ -93,11 +94,20 @@ catch (error) { refusal = error instanceof BillingInputError ? 'BillingInputErro
 // The rule-set JSON Schema is an export of the rules package, and a file naming it in $schema decodes.
 const schema = JSON.parse(readFileSync(createRequire(import.meta.url).resolve('@cognovis/fhir-billing-rules/schema/billing-rule-set.schema.json'), 'utf8'))
 const schemaFile = schema.$id === BILLING_RULE_PAYLOAD_SCHEMA_URI && decodeBillingRuleSet({ $schema: schema.$id, schemaVersion: 2, semanticMajor: 4, id: 'synthetic-rules', rules: [] }).id === 'synthetic-rules'
-console.log(JSON.stringify({ accepted: decide(1), rejected: decide(2), refusal, reasonCodes: BILLING_REASON_CODES.length > 0, schemaFile }))
+// A site-scoped exclusion (cognovis/fhir-billing-core#45) blocks two codes on one site and passes them on two.
+const sited = compileRuleSet(defineBillingRuleSet({ schemaVersion: 2, semanticMajor: 4, id: 'synthetic-rules', rules: [
+  { id: 'exclusion', class: 'mutual-exclusion', mustUnderstand: true, effect: 'reject', priority: 1, parameters: { selector: { codes: ['SYN-1'] }, excluded: { codes: ['SYN-2'] }, countingScope: { window: 'day', subject: 'patient', site: 'site' } } },
+] }), admission)
+const siteLine = (id, code, site) => ({ id, code: { system: SYSTEM, code }, quantity: 1, unitPriceUnknown: true, facts: { site } })
+const decideSites = (one, two) => evaluateBillingCase(sited, { id: 'case', asOf: '2026-01-01', lines: [siteLine('a', 'SYN-1', one), siteLine('b', 'SYN-2', two)], facts: {}, countingWindows: [{ scope: { window: 'day', subject: 'patient' }, lineIds: ['a', 'b'] }] }).outcome
+const lint = lintBillingRuleSet({ schemaVersion: 2, semanticMajor: 4, id: 'synthetic-rules', rules: [
+  { id: 'self', class: 'mutual-exclusion', mustUnderstand: true, effect: 'reject', priority: 1, parameters: { selector: { codes: ['*'] }, excluded: { codes: ['SYN-2'] } } },
+] }).findings.map((finding) => finding.code).join(',')
+console.log(JSON.stringify({ accepted: decide(1), rejected: decide(2), refusal, reasonCodes: BILLING_REASON_CODES.length > 0, schemaFile, sameSite: decideSites('11', '11'), otherSite: decideSites('11', '12'), lint }))
 `)
 // Each runtime the packed consumer runs in, with the command that runs it.
 const RUNTIMES = [['node', process.execPath], ['bun', 'bun']]
-const expected = JSON.stringify({ accepted: 'accepted', rejected: 'rejected', refusal: 'BillingInputError', reasonCodes: true, schemaFile: true })
+const expected = JSON.stringify({ accepted: 'accepted', rejected: 'rejected', refusal: 'BillingInputError', reasonCodes: true, schemaFile: true, sameSite: 'rejected', otherSite: 'accepted', lint: 'SELF_EXCLUSION' })
 for (const [runtime, command] of RUNTIMES) {
   const output = execFileSync(command, ['runner.mjs'], { cwd: scratch, encoding: 'utf8' }).trim()
   if (output !== expected) throw new Error(`${runtime} packed consumer decided ${output}, expected ${expected}`)

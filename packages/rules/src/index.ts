@@ -55,6 +55,21 @@ export {
   type EncodedBillingAdmission,
 } from './admission.js'
 
+export {
+  BILLING_RULE_LINT_CODES,
+  lintBillingRuleComposition,
+  lintBillingRuleSet,
+  type BillingRuleCompositionInput,
+  type BillingRuleCompositionLayer,
+  type BillingRuleLayerRole,
+  type BillingRuleLintCatalogCode,
+  type BillingRuleLintCode,
+  type BillingRuleLintFinding,
+  type BillingRuleLintReport,
+  type BillingRuleLintRuleRef,
+  type BillingRuleLintSeverity,
+} from './lint.js'
+
 export const CORE_CANONICAL = 'https://fhir.cognovis.de/billing-core' as const
 export const BILLING_RULE_PAYLOAD_SCHEMA_URI = `${CORE_CANONICAL}/schema/billing-rules/v2` as const
 export const BILLING_RULE_CLASS_SYSTEM = `${CORE_CANONICAL}/CodeSystem/billing-rule-class` as const
@@ -268,9 +283,21 @@ function assertStatedParameter(value: unknown, label: string, member: string, as
   else if (value[member] !== undefined) throw new BillingInputError(`${label} cannot carry ${member} while it is unstated.`)
 }
 
-function assertCountingScope(value: unknown, label: string): asserts value is BillingCountingScope {
+/**
+ * The classes whose rules compare a line with other lines of its counting window, and so may divide the
+ * window by a sub-subject site (`countingScope.site`, cognovis/fhir-billing-core#45). Every other class
+ * decides each line on its own or on case facts, where a site would change nothing, so it refuses one.
+ */
+export const BILLING_SITE_SCOPED_CLASSES: ReadonlySet<GenericRuleClass> = new Set<GenericRuleClass>(['quantity-limit', 'mutual-exclusion', 'companion-required', 'quota-degression'])
+
+function assertCountingScope(value: unknown, label: string, ruleClass: string): asserts value is BillingCountingScope {
   if (!isRecord(value) || typeof value.window !== 'string' || !value.window || typeof value.subject !== 'string' || !value.subject) {
     throw new BillingInputError(`${label} must declare a non-empty window and subject.`)
+  }
+  if (value.site === undefined) return
+  if (typeof value.site !== 'string' || !value.site) throw new BillingInputError(`${label} site must name a non-empty line fact.`)
+  if (!BILLING_SITE_SCOPED_CLASSES.has(ruleClass as GenericRuleClass)) {
+    throw new BillingInputError(`${label} site is allowed only for ${[...BILLING_SITE_SCOPED_CLASSES].join(', ')}.`)
   }
 }
 
@@ -286,7 +313,7 @@ function assertException(value: unknown, label: string): asserts value is Billin
 function assertSharedSemantics(rule: BillingRule): void {
   if (rule.requiredFacts !== undefined) assertStringList(rule.requiredFacts, `Rule ${rule.id} requiredFacts`)
   const parameters = rule.parameters
-  if (parameters.countingScope !== undefined) assertCountingScope(parameters.countingScope, `Rule ${rule.id} countingScope`)
+  if (parameters.countingScope !== undefined) assertCountingScope(parameters.countingScope, `Rule ${rule.id} countingScope`, rule.class)
   if (parameters.exceptWhen !== undefined) assertException(parameters.exceptWhen, `Rule ${rule.id} exceptWhen`)
   if (parameters.modifierExceptions !== undefined) assertStringList(parameters.modifierExceptions, `Rule ${rule.id} modifierExceptions`)
 }

@@ -2,6 +2,45 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.45.0] - 2026-12-11
+
+### Added
+
+- A counting scope may divide its window by a sub-subject site:
+  `countingScope.site` names the line fact that states the sites a line is
+  performed on (such as a tooth, a jaw or a quadrant), one non-empty string or
+  a non-empty list of unique non-empty strings, plain or in a `known`
+  billing-fact envelope. `quantity-limit`, `mutual-exclusion`,
+  `companion-required` and `quota-degression` (`BILLING_SITE_SCOPED_CLASSES`)
+  take it and then count and compare only lines sharing a site; every other
+  class, the decoder and the JSON Schema refuse it. A finding on a line names
+  its site in `details.site`. A selected, excluded or required line without a
+  readable site makes the rule `COUNTING_SCOPE_UNAVAILABLE` (`needs-review`)
+  for that line and decides nothing else. The rule's gates and a quota's
+  `scopeAxes` are read first, so a rule that does not apply asks for no site
+  (cognovis/fhir-billing-core#45).
+- `@cognovis/fhir-billing-rules` exports the IO-free composition linter
+  `lintBillingRuleComposition` and `lintBillingRuleSet`. It decodes each layer
+  of a base, overlay and contract composition strictly and reports typed,
+  deterministically ordered findings (`BILLING_RULE_LINT_CODES`): unreadable
+  or misbound layers, contract code lists that permit nothing, dead selector
+  systems and codes against an optional catalog, `mutual-exclusion` versus
+  `companion-required` contradictions on one date (site-scope aware), disjoint
+  `bounded-multiplier` and `patient-attribute-constraint` bounds, self-excluding
+  `mutual-exclusion` rules (including `"*"` selectors), overlay or contract
+  rules a base rule dominates, and different `standardThreshold` values for one
+  code (cognovis/fhir-billing-core#45).
+
+### Consumer effect
+
+- Additive: payload schema 2, rule semantic major 4 and every existing digest
+  are unchanged, and a rule set without `site` evaluates exactly as on 0.44.0.
+- A 0.44.0 or older evaluator accepts a site-scoped rule and ignores `site`,
+  counting the whole window: it rejects more than intended for exclusions and
+  limits, and can accept a companion billed on another site. A rule set that
+  uses `site` needs engine 0.45.0 or later.
+- `engineVersion` changes from `'0.44.0'` to `'0.45.0'`.
+
 ## [0.44.0] - 2026-11-23
 
 ### Added

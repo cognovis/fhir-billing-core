@@ -16,7 +16,11 @@ everything about that payload except evaluating it:
 - the native FHIR `Library` codec for catalog editions, configured rules and
   rule sets (`buildBillingLibrary`, `decodeBillingLibrary`);
 - the rule-set JSON Schema (draft 2020-12), with one `parameters` schema per
-  rule class, for editors and validators.
+  rule class, for editors and validators;
+- the composition linter `lintBillingRuleComposition` (and
+  `lintBillingRuleSet` for one rule set), which reports typed, deterministic
+  findings such as contradictory rules, dead selectors and dominated overlay
+  rules across a base rule set, overlays and contract rule sets.
 
 ## Related packages
 

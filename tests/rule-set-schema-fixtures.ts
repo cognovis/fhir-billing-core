@@ -181,6 +181,13 @@ export const RULE_SET_FIXTURES: readonly RuleSetFixture[] = [
   accept('shared parameters', withParameters('quantity-limit', { countingScope: { window: 'quarter', subject: 'patient' }, exceptWhen: { fact: 'coverage.programme', valueIn: ['x', 1, true, null] }, modifierExceptions: ['M1'] })),
   reject('countingScope without subject', withParameters('quantity-limit', { countingScope: { window: 'quarter' } })),
   reject('countingScope with empty window', withParameters('quantity-limit', { countingScope: { window: '', subject: 'patient' } })),
+  // Sub-subject site scoping (cognovis/fhir-billing-core#45)
+  ...(['quantity-limit', 'mutual-exclusion', 'companion-required', 'quota-degression'] as const).map((ruleClass) =>
+    accept(`${ruleClass} countingScope with a site`, withParameters(ruleClass, { countingScope: { window: 'day', subject: 'patient', site: 'service.site' } }))),
+  reject('countingScope with an empty site', withParameters('quantity-limit', { countingScope: { window: 'day', subject: 'patient', site: '' } })),
+  reject('countingScope with a numeric site', withParameters('mutual-exclusion', { countingScope: { window: 'day', subject: 'patient', site: 11 } })),
+  reject('countingScope with a site on a line-local class', withParameters('value-limit', { countingScope: { window: 'day', subject: 'patient', site: 'service.site' } })),
+  reject('countingScope with a site on a case-fact class', withParameters('setting-constraint', { countingScope: { window: 'day', subject: 'patient', site: 'service.site' } })),
   reject('exceptWhen without values', withParameters('quantity-limit', { exceptWhen: { fact: 'x', valueIn: [] } })),
   reject('exceptWhen with an object value', withParameters('quantity-limit', { exceptWhen: { fact: 'x', valueIn: [{}] } })),
   reject('exceptWhen without fact', withParameters('quantity-limit', { exceptWhen: { valueIn: ['x'] } })),

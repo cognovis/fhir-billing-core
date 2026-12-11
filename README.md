@@ -966,6 +966,60 @@ case facts; a case without them evaluates exactly as before. A bounded-multiplie
 missing facts, windows, multipliers, or conditional agreement evidence yield
 typed `needs-review` reasons.
 
+A counting scope may divide its window by a sub-subject site
+(cognovis/fhir-billing-core#45): `countingScope.site` names the line fact that
+states the sites a line is performed on, such as a tooth, a jaw or a quadrant.
+Its value is one non-empty string or a non-empty list of unique non-empty
+strings, plain or in a `known` billing-fact envelope; Core compares site keys
+only for equality and gives them no anatomical meaning. Only the classes that
+compare a line with other lines take a site (`quantity-limit`,
+`mutual-exclusion`, `companion-required`, `quota-degression`,
+`BILLING_SITE_SCOPED_CLASSES`); every other class refuses one. Such a rule runs
+once per site over the window's lines on that site, so a `mutual-exclusion`
+blocks two codes on the same tooth and passes them on different teeth, a
+`quantity-limit` sums quantities per site, and a `companion-required` needs the
+companion on the line's own site. A line on several sites meets each of them.
+A finding on a line names its site in `details.site`; the same finding from
+several sites is reported once. A selected line, or a line of the `excluded`
+or `required` codes, without a readable site makes the rule
+`COUNTING_SCOPE_UNAVAILABLE` (`needs-review`, `details` naming `window`,
+`subject` and `site`) for that line, and the rule decides nothing else on the
+case, because the line could belong to any site. An evaluator before 0.45.0
+ignores `site` and counts the whole window, so a rule set that uses it needs
+engine 0.45.0 or later.
+
+## Composition linter
+
+`lintBillingRuleComposition` in `@cognovis/fhir-billing-rules` checks a layered
+composition statically, and `lintBillingRuleSet` checks one rule set as a base
+layer (cognovis/fhir-billing-core#45). Each layer names its role (`base`, the
+catalog edition's own rule set; `overlay`, bound to catalog editions;
+`contract`, bound to Contracts) and its payload, which the strict decoder reads;
+an optional `catalog` lists the codings the editions hold. The linter reads
+only its arguments and returns `{ ok, findings }`; `ok` is false exactly when a
+finding has severity `error`. Each finding has a `code`
+(`BILLING_RULE_LINT_CODES`), the rules it concerns (layer index, rule-set id,
+rule id) and scalar `details`, and the findings are ordered by code, rules and
+details, so the same input always gives the same report.
+
+| Code | Severity | Reported when |
+| --- | --- | --- |
+| `RULE_SET_INVALID` | error | The decoder refuses a layer; the other layers are still checked. |
+| `LAYER_BINDING_INVALID` | error | A layer's `appliesTo` does not match its role. |
+| `CONTRACT_CODE_LIST_BINDING_INVALID` | error | A `contract-code-list` permits codes of another system than it selects (`system-mismatch`), or two code lists bound to a shared Contract select common lines but permit no common code (`empty-intersection`). |
+| `SELECTOR_SYSTEM_UNKNOWN`, `SELECTOR_CODE_UNKNOWN` | warning | With a catalog: a selector, `excluded`, `required` or `permitted` system or literal code no catalog coding carries. |
+| `MUTUAL_EXCLUSION_COMPANION_CONTRADICTION` | error | On one date, every companion a `companion-required` admits for a selected code is forbidden beside it by a `mutual-exclusion`, in either direction, whose scope contains the companion's scope (a site-scoped exclusion does not contain a scope without that site). A `"*"` selector is checked for each code the exclusions name. |
+| `BOUNDED_MULTIPLIER_CONTRADICTION` | error | Two `bounded-multiplier` rules selecting a common code have disjoint bounds. |
+| `PATIENT_ATTRIBUTE_CONTRADICTION` | error | Two `patient-attribute-constraint` rules on one attribute and a common code have disjoint bounds in the same unit. Disjoint `valueIn` lists are no contradiction, because a list-valued fact can hold a member of each. |
+| `SELF_EXCLUSION` | error | A `mutual-exclusion` selects one of its own `excluded` codes (`wildcard` true for a `"*"` selector), so that code can never be billed. |
+| `OVERLAY_RULE_DOMINATED` | warning | An overlay or contract rule can never change a decision because a base rule of the same class, gates and at least the same effect and period fires whenever it does. |
+| `STANDARD_THRESHOLD_COLLISION` | error | Two `bounded-multiplier` rules selecting a common code state different `standardThreshold` values. |
+
+A finding is certain rather than heuristic: contradictions are reported only
+between rules that hold on a common date and carry no `exceptWhen` or
+`modifierExceptions`, which could lift one of them. The linter solves no
+constraints; a question it leaves open needs a dedicated tool.
+
 ### Reason resolutions
 
 A block reason may carry `resolution: { action, codes }`, a typed list of the
