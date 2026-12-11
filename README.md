@@ -988,6 +988,22 @@ case, because the line could belong to any site. An evaluator before 0.45.0
 ignores `site` and counts the whole window, so a rule set that uses it needs
 engine 0.45.0 or later.
 
+Since 0.46.0 a site-scoped rule reads its `requiredFacts` and `exceptWhen` on
+each selected line when any selected line states one of those facts
+(cognovis/fhir-billing-core#53): the line's own value takes the place of the
+case fact, so one tooth's exception never exempts another tooth, and one
+tooth's missing evidence never blocks another. An exempt line is not counted.
+A line whose gate fact cannot be read gets `REQUIRED_FACT_UNAVAILABLE` or
+`RULE_EXCEPTION_UNAVAILABLE` on that line and no class finding, yet still
+counts on its site, so a sibling on the same site is never accepted on the
+guess that the unread line does not apply. The lines that apply on a site are
+still counted and compared together. When no selected line states a gate fact,
+the gates are read once on the case facts, as before. A fact source with
+`from: 'charge-item'` reads the line's own ChargeItem, such as the site in
+`ChargeItem.bodysite`; the rule set ships its code system, so Core names no
+jurisdiction's canonical. `bounded-multiplier` still reads its
+`agreementOverride` on the case facts only.
+
 ## Composition linter
 
 `lintBillingRuleComposition` in `@cognovis/fhir-billing-rules` checks a layered

@@ -270,6 +270,17 @@ beside the canonical decoder, so rule repositories share one implementation; it
 is IO-free and reports only certain findings; a command line that reads rule-set
 files around it, such as the SDK's `fhir-billing-check`, lives outside Core.
 
+cognovis/fhir-billing-core#53 reads a site-scoped rule's gates per line. A
+tooth's evidence or exception is a line fact, so reading `requiredFacts` and
+`exceptWhen` once on the case facts let one tooth's exception exempt another
+or one tooth's missing evidence block every tooth. When a selected line states
+a gate fact, each selected line's gates are read on its own facts before the
+case facts; the lines that apply on a site are still counted together. A line
+whose gate cannot be read still counts on its site and gets the gate finding,
+so no sibling is accepted on a guess. The fact-source origin `charge-item`
+lets a rule set read such a line fact from the line's own ChargeItem, so the
+code system of a tooth or a jaw stays in the rule set, not in Core.
+
 cognovis/fhir-billing-core#131 states the native age in completed units. A
 completed coarser unit is not a finer count divided by a factor: a 34-month-old
 is 2 completed years, which converted are 24 months, so a month bound read

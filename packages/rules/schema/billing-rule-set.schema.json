@@ -615,7 +615,7 @@
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)*$",
           "not": { "enum": ["patient.age", "patient.gender", "encounter.class", "diagnoses", "provider.qualifications"] }
         },
-        "from": { "description": "The resource the path starts from.", "enum": ["patient", "coverage", "account", "encounter", "performer", "performer-role"] },
+        "from": { "description": "The resource the path starts from.", "enum": ["patient", "coverage", "account", "encounter", "performer", "performer-role", "charge-item"] },
         "path": { "$ref": "#/$defs/factSourcePath" },
         "valueAs": { "description": "How the found value becomes the fact's value.", "enum": ["code", "system|code", "boolean-present", "group-member"] },
         "groupPath": { "description": "With valueAs group-member only: the path of the group coding, ending in coding('<system>').", "$ref": "#/$defs/codingPath" },

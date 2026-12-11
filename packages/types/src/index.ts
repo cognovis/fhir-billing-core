@@ -11,7 +11,7 @@ export {
   type R4Resource,
 } from './generated.js'
 
-export const BILLING_CORE_VERSION = '0.45.1' as const
+export const BILLING_CORE_VERSION = '0.46.0' as const
 export const BILLING_RULE_SEMANTIC_MAJOR = 4 as const
 export const BILLING_RULE_PAYLOAD_SCHEMA_VERSION = 2 as const
 export const BILLING_ARTIFACT_KIND_SYSTEM = 'https://fhir.cognovis.de/billing-core/sid/artifact-kind' as const
@@ -326,9 +326,12 @@ export type BillingNativeFactName = (typeof BILLING_NATIVE_FACT_NAMES)[number]
  * The resources a fact-source declaration may start from: the Account's Patient, the selected
  * Coverage, the Account, the line's Encounter (`ChargeItem.context`), the line's billing doctor as a
  * Practitioner (`performer`: the `ChargeItem.performer.actor` Practitioner, or the `practitioner` of a
- * PractitionerRole actor) and the PractitionerRole actor itself (`performer-role`).
+ * PractitionerRole actor), the PractitionerRole actor itself (`performer-role`) and the line's own
+ * ChargeItem (`charge-item`, cognovis/fhir-billing-core#53). A `charge-item` fact is a line fact, such
+ * as the site in `ChargeItem.bodysite` that `countingScope.site` names; the rule set ships its code
+ * system, so Core names none.
  */
-export const BILLING_FACT_SOURCE_ORIGINS = ['patient', 'coverage', 'account', 'encounter', 'performer', 'performer-role'] as const
+export const BILLING_FACT_SOURCE_ORIGINS = ['patient', 'coverage', 'account', 'encounter', 'performer', 'performer-role', 'charge-item'] as const
 
 export type BillingFactSourceOrigin = (typeof BILLING_FACT_SOURCE_ORIGINS)[number]
 
