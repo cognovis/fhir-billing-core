@@ -18,6 +18,9 @@ import {
 
 // Read from VERSION so a release bump does not require editing assertions.
 const packageVersion = readFileSync('VERSION', 'utf8').trim()
+// The version pattern of github.com/6543/go-version 1.3.1, which Forgejo's npm registry uses to refuse
+// a dist-tag that reads as a version. It skips `word-` prefixes.
+const FORGEJO_VERSION_PATTERN = /^(?:\w+-)*[vV]?([0-9]+(\.[0-9]+)*?)(-([0-9]+[0-9A-Za-z\-~]*(\.[0-9A-Za-z\-~]+)*)|([-.]?([A-Za-z\-~]+[0-9A-Za-z\-~]*(\.[0-9A-Za-z\-~]+)*)))?(\+([0-9A-Za-z\-~]+(\.[0-9A-Za-z\-~]+)*))?([+.\-~]g[0-9A-Fa-f]{10}$)?$/
 const generatedResourceDirectory = 'fsh-generated/resources'
 const hasGeneratedResources = existsSync(generatedResourceDirectory)
 
@@ -65,7 +68,10 @@ describe('release contracts', () => {
       // The release workflow requires one explicit per-version npm tag, shared by all three units.
       const { tag, ...publication } = manifest.publishConfig ?? {}
       assert.deepEqual(publication, { registry: 'https://npm.cognovis.de', access: 'public' })
-      assert.match(tag ?? '', new RegExp(`^[a-z0-9]+(?:-[a-z0-9]+)*-${packageVersion.replaceAll('.', '-')}$`))
+      assert.match(tag ?? '', new RegExp(`^[a-z0-9]+(?:-[a-z0-9]+)*-${packageVersion.replaceAll('.', '_')}$`))
+      // Forgejo refused the 0.45.0 tag fbc-45-billing-0-45-0, which this pattern reads as version 45.
+      assert.match('fbc-45-billing-0-45-0', FORGEJO_VERSION_PATTERN)
+      assert.doesNotMatch(tag ?? '', FORGEJO_VERSION_PATTERN)
       assert.equal(tag, JSON.parse(readFileSync('packages/engine/package.json', 'utf8')).publishConfig.tag)
     }
   })

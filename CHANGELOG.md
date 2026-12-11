@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.45.1] - 2026-12-11
+
+### Fixed
+
+- The per-version npm dist-tag ends in the version with underscores
+  (`fbc-47-billing-0_45_1`). Forgejo's npm registry refuses a dist-tag that its
+  version parser reads as a version, and it read `fbc-45-billing-0-45-0` as
+  version 45. So the 0.45.0 release published only
+  `@cognovis/fhir-billing-types@0.45.0`, without a dist-tag. 0.45.1 carries the
+  0.45.0 content for all three packages; use 0.45.1, not 0.45.0
+  (cognovis/fhir-billing-core#47).
+
 ## [0.45.0] - 2026-12-11
 
 ### Added
