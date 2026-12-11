@@ -7,8 +7,8 @@ This plan is the local execution view of FHIR Management ADR-006. Bead
 
 - the accepted package ownership in FHIR Management ADR-006;
 - the reviewed Billing Core and Swiss research in `fhir-billing-de`;
-- the current neutral portions of Polaris `billing-rules` and
-  `billing-conformance`; and
+- the current neutral portions of the cognovis Health Platform
+  `billing-rules` and `billing-conformance`; and
 - a sanitized parity inventory that contains no protected catalog content.
 
 ## Ordered implementation slices
@@ -38,7 +38,7 @@ This plan is the local execution view of FHIR Management ADR-006. Bead
   (`@cognovis/fhir-sdk/client`) and caller-selected profile descriptors; the
   SDK does not persist the application mutation. Since 0.37.1 the SDK is
   maintained in the cognovis Health Platform, not in this repository.
-- `polaris` consumes the npm packages and retains the reference-data
+- The cognovis Health Platform consumes the npm packages and retains the reference-data
   adapter and German product integration.
 - `fhir-billing-ch` consumes the same stable Core contract for its synthetic
   portability proof.

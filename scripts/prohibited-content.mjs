@@ -1,8 +1,8 @@
 import { readdirSync, statSync } from 'node:fs'
 
 /**
- * Content the release must not ship: practice-specific canonicals, real fee-schedule names, Polaris
- * imports and source download code. `verify-release.mjs` applies these to the repository inputs, the
+ * Content the release must not ship: practice-specific canonicals, real fee-schedule names, imports
+ * from the legacy platform package scope and source download code. `verify-release.mjs` applies these to the repository inputs, the
  * package sources and the packed tarballs; `prohibited-content.test.mjs` applies them to the package
  * sources and repository inputs on every `npm test`, so a match fails before publication.
  */

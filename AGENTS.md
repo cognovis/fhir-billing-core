@@ -1,5 +1,21 @@
 # Agent Instructions for fhir-billing-core
 
+## Forbidden names
+
+**MIRA** and **Polaris** are retired and forbidden names across CHP and all
+its satellite repositories, this one included. Never write them in prose,
+comments, documentation, standards, skills, agent output, commit messages,
+pull requests or new identifiers. Use the current names instead:
+
+- **cognovis Health Platform (CHP)** for the platform
+- **Practice Workspace** (or **Workspace**) for the practice application
+- **Integration Layer** for the integration services
+- **Adapter Registry** for the discovery service
+
+Existing wire headers, legacy package scopes, fixture data, the release guard
+lists that refuse these names, and historic changelog entries stay unchanged
+so nothing breaks.
+
 ## Repository boundary
 
 This repository holds the Billing Core IG and the engine packages
