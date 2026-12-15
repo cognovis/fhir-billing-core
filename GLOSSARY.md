@@ -126,6 +126,18 @@ _Avoid_: Fachgruppe, WBO specialty as group
 The one code, in the system the host passes as `physicianGroup.system`, of `PractitionerRole.specialty` on the performing Practitioner's in-force roles at the line's site. For a German host it is the EBM Arztgruppe: an EBM chapter, or a subsection in chapter 13. No role, a role without such a code, or several distinct codes leave it unknown.
 _Avoid_: LANR digits, WBO specialty
 
+**Krankheitsfall (illness case)**:
+The counting window `illness-case` (`BILLING_ILLNESS_CASE_WINDOW`): the lines of the scope's subject in the evaluated calendar quarter and the three calendar quarters before it. An illness case covers the quarter it starts in and the three that follow, so these four quarters hold every episode still open in the evaluated quarter. The host resolves the quarters and supplies the window; without it a rule scoped to it is `COUNTING_SCOPE_UNAVAILABLE`.
+_Avoid_: Rolling year, four-quarter lookback without anchor, Behandlungsfall
+
+**Account-scoped diagnoses**:
+The native fact `account.diagnoses`: every diagnosis documented for the evaluated billing case (the Account) across all its Encounters, read by a `diagnosis-requirement` rule with `diagnosis.scope: 'account'` on the case facts alone. It is `source-unavailable` unless the producer proves the set complete.
+_Avoid_: Schein diagnoses as line facts, merged line diagnoses
+
+**Category prefix**:
+A coded predicate member with `match: 'prefix'`: it admits every documented code that starts with its code, the category itself included, such as `M54` for the ICD-10-GM category M54.-.
+_Avoid_: Wildcard code, `M54.-` as a literal code
+
 **Behandlungstag**:
 The counting window `day`/`patient-per-practice`: the lines of one patient at sites of one KV-Arztpraxis on one calendar day, across Accounts, whatever the number of sessions and the insurer (EBM I 3.8.5). The day is the line's `ChargeItem.occurrence`; for in-vitro diagnostics the writer records the specimen-collection date there. Not `day`/`patient`, which counts across practices.
 _Avoid_: Session, Encounter day
@@ -195,7 +207,7 @@ The synthetic rules, connecting master data and cases with expected decision, re
 _Avoid_: Reference rules, sample tariff, real rule set
 
 **Native fact**:
-A fact the SDK reads from generic FHIR R4 resources the Schein references, without any declaration: `patient.age` and `patient.gender` from the Account's Patient, `encounter.class` and `diagnoses` from the line's Encounter and its Conditions, `provider.qualifications` from the line's billing doctor. A native fact whose source the Schein does not prove is `source-unavailable`, so a rule needing it is unavailable rather than decided on missing data.
+A fact the SDK reads from generic FHIR R4 resources the Schein references, without any declaration: `patient.age` and `patient.gender` from the Account's Patient, `encounter.class` and `diagnoses` from the line's Encounter and its Conditions, `account.diagnoses` from the Conditions of every Encounter of the Account, `provider.qualifications` from the line's billing doctor. A native fact whose source the Schein does not prove is `source-unavailable`, so a rule needing it is unavailable rather than decided on missing data.
 _Avoid_: Host fact, supplied fact, Observation fact
 
 **Fact-source declaration**:

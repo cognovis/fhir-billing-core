@@ -236,16 +236,19 @@ function assertAlternationMap(value: unknown, label: string): void {
 /**
  * Admissible coded members carry their own qualifier alternation, so a source that admits one code
  * only with one qualifier combination and another code only with a different one stays correlated.
+ * Only a diagnosis predicate takes `scope` (`BillingDiagnosisScope`).
  */
-function assertCodedPredicate(value: unknown, label: string): void {
+function assertCodedPredicate(value: unknown, label: string, takesScope = false): void {
   if (!isRecord(value)) throw new BillingInputError(`${label} must be an object.`)
   assertNonEmptyString(value.fact, `${label} fact`)
   if (value.system !== undefined) assertNonEmptyString(value.system, `${label} system`)
   assertPolarity(value.polarity, label)
   if (value.qualifiers !== undefined) throw new BillingInputError(`${label} qualifiers is replaced by per-member valueIn[].qualifiers.`)
-  assertOnlyKeys(value, ['fact', 'system', 'polarity', 'valueIn'], label)
+  assertOnlyKeys(value, ['fact', 'system', 'polarity', 'valueIn', ...(takesScope ? ['scope'] : [])], label)
+  if (value.scope !== undefined && value.scope !== 'line' && value.scope !== 'account') throw new BillingInputError(`${label} scope must be line or account.`)
   if (!Array.isArray(value.valueIn) || value.valueIn.length === 0) throw new BillingInputError(`${label} valueIn must declare at least one admissible code.`)
   const codes = new Set<string>()
+  const prefixes: string[] = []
   for (const member of value.valueIn) {
     if (typeof member === 'string') {
       assertNonEmptyString(member, `${label} valueIn code`)
@@ -257,8 +260,15 @@ function assertCodedPredicate(value: unknown, label: string): void {
     assertNonEmptyString(member.code, `${label} valueIn code`)
     if (codes.has(member.code)) throw new BillingInputError(`${label} valueIn codes must be unique.`)
     codes.add(member.code)
-    assertOnlyKeys(member, ['code', 'qualifiers'], `${label} valueIn ${member.code}`)
+    assertOnlyKeys(member, ['code', 'match', 'qualifiers'], `${label} valueIn ${member.code}`)
+    if (member.match !== undefined && member.match !== 'prefix') throw new BillingInputError(`${label} valueIn ${member.code} match must be prefix.`)
+    if (member.match === 'prefix') prefixes.push(member.code)
     if (member.qualifiers !== undefined) assertAlternationMap(member.qualifiers, `${label} valueIn ${member.code} qualifier`)
+  }
+  // Disjoint members: a documented code meets at most one member, so its own qualifiers decide it.
+  for (const prefix of prefixes) {
+    const overlapping = [...codes].find((code) => code !== prefix && code.startsWith(prefix))
+    if (overlapping !== undefined) throw new BillingInputError(`${label} valueIn ${overlapping} lies within the prefix member ${prefix}.`)
   }
 }
 
@@ -427,7 +437,7 @@ function assertRuleParameters(rule: BillingRule): void {
   } else if (rule.class === 'procedure-finding-requirement') {
     assertCodedPredicate(parameters.procedure, `Rule ${rule.id} procedure`)
   } else if (rule.class === 'diagnosis-requirement') {
-    assertCodedPredicate(parameters.diagnosis, `Rule ${rule.id} diagnosis`)
+    assertCodedPredicate(parameters.diagnosis, `Rule ${rule.id} diagnosis`, true)
   } else if (rule.class === 'provider-eligibility') {
     assertProviderPredicate(parameters.provider, `Rule ${rule.id} provider`)
   } else if (rule.class === 'quota-degression') {

@@ -517,7 +517,7 @@ Require or forbid documented procedure findings drawn from a coded alternation.
 | `procedure.fact` | yes | The fact that carries the documented codes. |
 | `procedure.system` | no | The code system of the codes. |
 | `procedure.polarity` | yes | include or exclude. |
-| `procedure.valueIn` | yes | Admissible codes, each once: a code, or an object with the code and its own qualifier alternation. |
+| `procedure.valueIn` | yes | Admissible codes, each once: a code, or an object with the code, optionally match prefix for a category, and its own qualifier alternation. |
 
 ```json
 {
@@ -558,10 +558,11 @@ Require or forbid documented diagnoses drawn from a coded alternation.
 | --- | --- | --- |
 | `selector` | yes | The codes the rule applies to: literal codes, or "*" as the only code for every code (within system when given). |
 | `diagnosis` | yes | The documented diagnoses that must (include) or must not (exclude) be present. |
-| `diagnosis.fact` | yes | The fact that carries the documented codes. |
+| `diagnosis.fact` | yes | The fact that carries the documented codes, such as diagnoses or account.diagnoses. |
 | `diagnosis.system` | no | The code system of the codes. |
 | `diagnosis.polarity` | yes | include or exclude. |
-| `diagnosis.valueIn` | yes | Admissible codes, each once: a code, or an object with the code and its own qualifier alternation. |
+| `diagnosis.scope` | no | Optional: where the fact is read. line (default) reads the line value before the case fact; account reads the case fact alone, the diagnoses of the whole billing case, which a producer leaves source-unavailable unless it proves the set complete. |
+| `diagnosis.valueIn` | yes | Admissible codes, each once: a code, or an object with the code, optionally match prefix for a category, and its own qualifier alternation. |
 
 ```json
 {
@@ -1004,6 +1005,46 @@ the gates are read once on the case facts, as before. A fact source with
 jurisdiction's canonical. `bounded-multiplier` still reads its
 `agreementOverride` on the case facts only.
 
+Since 0.47.0 (cognovis/fhir-billing-core#56) three contracts serve official
+diagnosis and illness-case rules:
+
+- **Account-scoped diagnoses.** A `diagnosis-requirement` rule with
+  `diagnosis.scope: 'account'` reads its diagnosis fact on the case facts
+  alone; a value a line states for that fact is ignored, so one line can
+  neither narrow nor widen the set. Its gates are still read per line. The
+  native fact `account.diagnoses` carries every diagnosis documented for the
+  evaluated billing case (the Account) across all its Encounters, in the entry
+  shape of `diagnoses`. A producer states it only when it proves the set
+  complete; otherwise it is `source-unavailable`, and the rule is
+  `DIAGNOSIS_INDETERMINATE` (`needs-review`) for both polarities. Without
+  `scope`, or with `scope: 'line'`, the rule reads the line's value first, as
+  before.
+- **Category prefixes.** A `valueIn` member of a `diagnosis` or `procedure`
+  predicate in object form may carry `match: 'prefix'`: it then admits every
+  documented code that starts with its `code`, the category itself included,
+  compared character by character and case sensitive, such as `M54` for the
+  ICD-10-GM category M54.- with M54.1 and M54.16, and never M55.1 or M5. The
+  members of one predicate are disjoint: the decoder refuses a member whose code
+  starts with a prefix member's code, so each documented code meets at most one
+  member and its own qualifiers. An `add-one-of` resolution names a prefix
+  member with `match: 'prefix'`.
+- **Illness-case window.** `BILLING_ILLNESS_CASE_WINDOW` (`illness-case`) names
+  the counting window of an illness case such as the EBM Krankheitsfall: the
+  lines of the scope's subject in the evaluated calendar quarter and the three
+  calendar quarters before it. Read from the evaluated quarter, this is every
+  episode that a once-per-illness-case code could have opened, since an episode
+  covers the quarter it starts in and the three that follow. The host supplies
+  it as an ordinary counting window (`{ scope: { window: 'illness-case',
+  subject }, lineIds }`) with the history lines of those quarters among the
+  case lines; a host that cannot place every line of those quarters supplies
+  none, so a `quantity-limit`, `mutual-exclusion` or `companion-required` rule
+  scoped to it is `COUNTING_SCOPE_UNAVAILABLE`. Core reads only the window's
+  lines, never their dates.
+
+An evaluator before 0.47.0 refuses `scope` and `match` as unknown keys
+(`BillingInputError`), so a rule set using them fails closed until the
+evaluator is upgraded. A rule set without them keeps its digest.
+
 ## Composition linter
 
 `lintBillingRuleComposition` in `@cognovis/fhir-billing-rules` checks a layered
@@ -1030,6 +1071,7 @@ details, so the same input always gives the same report.
 | `SELF_EXCLUSION` | error | A `mutual-exclusion` selects one of its own `excluded` codes (`wildcard` true for a `"*"` selector), so that code can never be billed. |
 | `OVERLAY_RULE_DOMINATED` | warning | An overlay or contract rule can never change a decision because a base rule of the same class, gates and at least the same effect and period fires whenever it does. |
 | `STANDARD_THRESHOLD_COLLISION` | error | Two `bounded-multiplier` rules selecting a common code state different `standardThreshold` values. |
+| `CODED_PREDICATE_CONTRADICTION` | error | An `include` rule of one class (`diagnosis-requirement` or `procedure-finding-requirement`) and the `exclude` rules of that class that read the same fact in the same `scope`, each in every system or the requirement's own, can be lifted by no exception or modifier, and select one common line on one common date, between them forbid every admissible member of the requirement in every qualifier combination it admits: for each member and each combination of one value per qualifier the member lists, the member lies within some exclusion member (the same exact code, or a code or prefix that starts with the exclusion's prefix) whose qualifiers that combination meets, so no documented code passes all of them. `rules` names the requirement and the exclusions that forbid it; `details` names `class`, `fact` and the common selected `code`. |
 
 A finding is certain rather than heuristic: contradictions are reported only
 between rules that hold on a common date and carry no `exceptWhen` or
@@ -1050,7 +1092,7 @@ codes caused, or may have caused, the block. Codes are de-duplicated by `system`
 | Reason | `action` | `codes` |
 |---|---|---|
 | `COMPANION_CODE_REQUIRED` | `add-one-of` | the rule's `required` codes, with its `system` when given, in configured order |
-| `DIAGNOSIS_NOT_SATISFIED`, polarity `include` | `add-one-of` | the predicate's admissible `valueIn` codes, with its `system` when given and each member's qualifier alternation when it declares one |
+| `DIAGNOSIS_NOT_SATISFIED`, polarity `include` | `add-one-of` | the predicate's admissible `valueIn` codes, with its `system` when given, `match: 'prefix'` for a prefix member and each member's qualifier alternation when it declares one |
 | `DIAGNOSIS_NOT_SATISFIED`, polarity `exclude` | `remove` | every present case entry with an admissible code that did not definitively mismatch (it matched, or it lacks the system or a qualifier the predicate needs), with code and system as supplied, in supplied order |
 | `PROCEDURE_FINDING_NOT_SATISFIED` | as `DIAGNOSIS_NOT_SATISFIED` | as `DIAGNOSIS_NOT_SATISFIED` |
 | `MUTUALLY_EXCLUSIVE_CODE_PRESENT` | `remove` | exactly the reason's own line when it matches the `excluded` selector itself; otherwise every other present line matching `excluded`, each with its `lineId` and system, in line order |

@@ -2,6 +2,45 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.47.0] - 2026-12-15
+
+### Added
+
+- A `diagnosis-requirement` rule may read its diagnosis fact at
+  `diagnosis.scope: 'account'`: on the case facts alone, so a line value can
+  neither narrow nor widen the set. The new native fact `account.diagnoses`
+  names every diagnosis of the billing case (the Account) across its
+  Encounters; a producer that cannot prove that set complete leaves it
+  `source-unavailable`, and the rule is `DIAGNOSIS_INDETERMINATE` for both
+  polarities. Without `scope`, the rule reads the line's value first, as
+  before (cognovis/fhir-billing-core#56).
+- A `diagnosis` or `procedure` `valueIn` member may carry `match: 'prefix'`:
+  it admits every documented code that starts with its code, the category
+  itself included, such as `M54` for M54.1 and M54.16. The decoder refuses a
+  member that lies within a prefix member, so members stay disjoint. An
+  `add-one-of` resolution names a prefix member with `match: 'prefix'`
+  (`BillingResolutionCode.match`, `BillingCodedMember`)
+  (cognovis/fhir-billing-core#56).
+- `BILLING_ILLNESS_CASE_WINDOW` (`illness-case`) names the counting window of
+  an illness case such as the EBM Krankheitsfall: the evaluated calendar
+  quarter and the three before it. The host supplies it as an ordinary
+  counting window; without it a rule scoped to it is
+  `COUNTING_SCOPE_UNAVAILABLE` (cognovis/fhir-billing-core#56).
+- The composition linter reports `CODED_PREDICATE_CONTRADICTION` (error): an
+  `include` rule of one coded class and the `exclude` rules on the same fact
+  and scope that together, on one line and date, forbid every code the
+  requirement admits, qualified members included
+  (cognovis/fhir-billing-core#56).
+
+### Changed
+
+- The rule-set JSON Schema gains `$defs/diagnosisPredicate` (with `scope`) and
+  `$defs/codedMembers` (with `match`), lists `account.diagnoses` among the
+  native facts a fact source may not declare, and names the decoder-only
+  constraint `disjoint-prefix-members`. An evaluator before 0.47.0 refuses
+  `scope` and `match` and fails closed; a rule set without them keeps its
+  digest.
+
 ## [0.46.0] - 2026-12-11
 
 ### Added

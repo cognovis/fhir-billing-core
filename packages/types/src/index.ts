@@ -11,7 +11,7 @@ export {
   type R4Resource,
 } from './generated.js'
 
-export const BILLING_CORE_VERSION = '0.46.0' as const
+export const BILLING_CORE_VERSION = '0.47.0' as const
 export const BILLING_RULE_SEMANTIC_MAJOR = 4 as const
 export const BILLING_RULE_PAYLOAD_SCHEMA_VERSION = 2 as const
 export const BILLING_ARTIFACT_KIND_SYSTEM = 'https://fhir.cognovis.de/billing-core/sid/artifact-kind' as const
@@ -234,6 +234,19 @@ export interface BillingCountingScope {
   site?: string
 }
 
+/**
+ * The counting window of an illness case (cognovis/fhir-billing-core#56):
+ * the lines of the scope's subject in four consecutive calendar quarters, the quarter of the evaluated
+ * lines and the three calendar quarters before it. Read from the evaluated quarter, this is the episode a
+ * once-per-illness-case code opened in any of those quarters: an episode covers the quarter it starts in
+ * and the three that follow. The host resolves the window from the subject's line history and supplies
+ * it as an ordinary {@link BillingCountingWindow} whose `scope.window` is this value; its `subject` is the
+ * rule set's own, as for every window. A host that cannot place every line of those quarters supplies no
+ * such window, so a rule scoped to it is `COUNTING_SCOPE_UNAVAILABLE` rather than decided on part of the
+ * history. Core reads the window's lines only, never their dates.
+ */
+export const BILLING_ILLNESS_CASE_WINDOW = 'illness-case' as const
+
 export interface BillingCountingWindow {
   scope: BillingCountingScope
   lineIds: readonly string[]
@@ -318,7 +331,33 @@ export const BILLING_NATIVE_FACT_NAMES = [
   'encounter.class',
   'diagnoses',
   'provider.qualifications',
+  'account.diagnoses',
 ] as const
+
+/**
+ * Where a `diagnosis-requirement` rule reads its diagnosis fact (cognovis/fhir-billing-core#56). `line`
+ * (the default) reads the line's own value before the case fact, such as `diagnoses` of the line's
+ * Encounter. `account` reads the case fact alone, such as the native fact `account.diagnoses`: every
+ * diagnosis documented for the evaluated billing case (the Account) across all its Encounters, in the
+ * entry shape of `diagnoses`. A value a line states for that fact is ignored, so one line can neither
+ * narrow nor widen the Account's set. A producer states the fact only when it proves the set complete;
+ * otherwise it is `source-unavailable`, and the rule is `DIAGNOSIS_INDETERMINATE` for both polarities.
+ */
+export type BillingDiagnosisScope = 'line' | 'account'
+
+/**
+ * An admissible member of a coded predicate (`procedure` or `diagnosis` `valueIn`) in object form. With
+ * `match: 'prefix'` (cognovis/fhir-billing-core#56) the member is a category: it admits every documented
+ * code that starts with `code`, the category itself included, compared character by character and case
+ * sensitive, such as `M54` for M54, M54.1 and M54.16. Without `match` it
+ * admits `code` exactly. The members of one predicate are disjoint: no member's code is a prefix member's
+ * code or starts with it, so each documented code meets at most one member and its own qualifiers.
+ */
+export interface BillingCodedMember {
+  readonly code: string
+  readonly match?: 'prefix'
+  readonly qualifiers?: Readonly<Record<string, readonly (string | number | boolean | null)[]>>
+}
 
 export type BillingNativeFactName = (typeof BILLING_NATIVE_FACT_NAMES)[number]
 
@@ -502,7 +541,8 @@ export interface BillingLine {
    * Encounter's diagnoses. The line-scoped classes (`patient-attribute-constraint`,
    * `setting-constraint`, `prior-authorization-required`, `diagnosis-requirement`,
    * `provider-eligibility`, `accompanying-information-required`) read a fact the line names here
-   * before the case fact; every other read stays case-wide.
+   * before the case fact; every other read stays case-wide, and so does the diagnosis fact of a
+   * `diagnosis-requirement` rule with `diagnosis.scope: 'account'`.
    */
   facts?: Readonly<Record<string, BillingFactValue>>
   /**
@@ -583,6 +623,8 @@ export type BillingReasonCode = (typeof BILLING_REASON_CODES)[number]
 export interface BillingResolutionCode {
   readonly system?: string
   readonly code: string
+  /** Set only on an `add-one-of` code from a prefix member: any code starting with `code` satisfies the rule. */
+  readonly match?: 'prefix'
   readonly lineId?: string
   readonly qualifiers?: Readonly<Record<string, readonly (string | number | boolean | null)[]>>
 }

@@ -184,6 +184,9 @@ export const RULE_SET_FIXTURES: readonly RuleSetFixture[] = [
   // Sub-subject site scoping (cognovis/fhir-billing-core#45)
   ...(['quantity-limit', 'mutual-exclusion', 'companion-required', 'quota-degression'] as const).map((ruleClass) =>
     accept(`${ruleClass} countingScope with a site`, withParameters(ruleClass, { countingScope: { window: 'day', subject: 'patient', site: 'service.site' } }))),
+  // Four-quarter illness-case window (cognovis/fhir-billing-core#56)
+  ...(['quantity-limit', 'mutual-exclusion', 'companion-required'] as const).map((ruleClass) =>
+    accept(`${ruleClass} countingScope over the illness-case window`, withParameters(ruleClass, { countingScope: { window: 'illness-case', subject: 'patient-per-practice' } }))),
   reject('countingScope with an empty site', withParameters('quantity-limit', { countingScope: { window: 'day', subject: 'patient', site: '' } })),
   reject('countingScope with a numeric site', withParameters('mutual-exclusion', { countingScope: { window: 'day', subject: 'patient', site: 11 } })),
   reject('countingScope with a site on a line-local class', withParameters('value-limit', { countingScope: { window: 'day', subject: 'patient', site: 'service.site' } })),
@@ -322,6 +325,13 @@ export const RULE_SET_FIXTURES: readonly RuleSetFixture[] = [
   reject('procedure qualifiers as a list', withParameters('procedure-finding-requirement', { procedure: { fact: 'f', polarity: 'include', valueIn: [{ code: 'F1', qualifiers: ['left'] }] } })),
   reject('unknown diagnosis polarity', withParameters('diagnosis-requirement', { diagnosis: { fact: 'diagnoses', polarity: 'any', valueIn: ['D1'] } })),
   reject('unknown diagnosis-requirement parameter', withParameters('diagnosis-requirement', { procedure: { fact: 'f', polarity: 'include', valueIn: ['F1'] } })),
+  accept('Account-scoped diagnoses with prefix members', withParameters('diagnosis-requirement', { diagnosis: { fact: 'account.diagnoses', polarity: 'exclude', scope: 'account', valueIn: [{ code: 'M54', match: 'prefix', qualifiers: { verificationStatus: ['confirmed'] } }, { code: 'M55', match: 'prefix' }, 'M5'] } })),
+  accept('line-scoped diagnoses', withParameters('diagnosis-requirement', { diagnosis: { fact: 'diagnoses', polarity: 'include', scope: 'line', valueIn: ['D1'] } })),
+  reject('unknown diagnosis scope', withParameters('diagnosis-requirement', { diagnosis: { fact: 'diagnoses', polarity: 'include', scope: 'encounter', valueIn: ['D1'] } })),
+  reject('procedure predicate with a scope', withParameters('procedure-finding-requirement', { procedure: { fact: 'f', polarity: 'include', scope: 'account', valueIn: ['F1'] } })),
+  reject('coded member with match exact', withParameters('procedure-finding-requirement', { procedure: { fact: 'f', polarity: 'include', valueIn: [{ code: 'F1', match: 'exact' }] } })),
+  decoderOnly('code within a prefix member', 'disjoint-prefix-members', withParameters('diagnosis-requirement', { diagnosis: { fact: 'diagnoses', polarity: 'include', valueIn: [{ code: 'M54', match: 'prefix' }, 'M54.1'] } })),
+  decoderOnly('prefix member within a prefix member', 'disjoint-prefix-members', withParameters('procedure-finding-requirement', { procedure: { fact: 'f', polarity: 'include', valueIn: [{ code: 'F1', match: 'prefix' }, { code: 'F1.2', match: 'prefix' }] } })),
 
   // provider-eligibility
   accept('provider qualification members', withParameters('provider-eligibility', { provider: { fact: 'provider.qualifications', polarity: 'exclude', qualifications: [{ group: 'surgery', members: ['hand', 'foot'] }, { group: 'radiology' }] } })),
