@@ -12,8 +12,10 @@ import {
   type BillingConformanceRuleSetIdentity,
   type BillingConformanceSide,
   type BillingCase,
+  type BillingCodedMember,
   type BillingLine,
   type BillingCountingScope,
+  type BillingDiagnosisScope,
   type BillingFact,
   type BillingFactUnavailableCause,
   type BillingFactValue,
@@ -399,16 +401,29 @@ function providerEntries(value: unknown): readonly (ProviderEntry | undefined)[]
   return (Array.isArray(value) ? value : [value]).map(providerEntry)
 }
 
-interface CodedMember {
-  code: string
-  qualifiers?: Readonly<Record<string, readonly FactPrimitive[]>>
-}
-
 interface CodedPredicate {
   fact: string
   system?: string
   polarity: Polarity
-  valueIn: readonly (string | CodedMember)[]
+  valueIn: readonly (string | BillingCodedMember)[]
+  scope?: BillingDiagnosisScope
+}
+
+type Qualifiers = Readonly<Record<string, readonly FactPrimitive[]>>
+
+/**
+ * The member a documented code meets: its exact member, else the prefix member it starts with. The
+ * decoder keeps members disjoint, so there is at most one.
+ */
+function memberMatcher(valueIn: CodedPredicate['valueIn']): (code: string) => Qualifiers | undefined {
+  const exact = new Map<string, Qualifiers>()
+  const prefixes: [string, Qualifiers][] = []
+  for (const member of valueIn) {
+    if (typeof member === 'string') exact.set(member, {})
+    else if (member.match === 'prefix') prefixes.push([member.code, member.qualifiers ?? {}])
+    else exact.set(member.code, member.qualifiers ?? {})
+  }
+  return (code) => exact.get(code) ?? prefixes.find(([prefix]) => code.startsWith(prefix))?.[1]
 }
 
 /**
@@ -435,7 +450,7 @@ function evaluateCodedPredicate(
   const fact = resolveFact(input, predicate.fact)
   if (!fact.available) return [reviewFinding(indeterminate, rule, { fact: predicate.fact })]
   const entries = fact.value === undefined ? [] : codedEntries(fact.value)
-  const admissible = new Map(predicate.valueIn.map((member) => typeof member === 'string' ? [member, {} as Readonly<Record<string, readonly FactPrimitive[]>>] : [member.code, member.qualifiers ?? {}]))
+  const admissible = memberMatcher(predicate.valueIn)
   let matched = false
   // Every entry with an admissible code that did not definitively mismatch: matched or ambiguous.
   const implicated: CodedEntry[] = []
@@ -445,7 +460,7 @@ function evaluateCodedPredicate(
       ambiguity ??= { fact: predicate.fact }
       continue
     }
-    const qualifiers = admissible.get(entry.code)
+    const qualifiers = admissible(entry.code)
     if (qualifiers === undefined) continue
     const names = Object.keys(qualifiers).sort()
     const systemMismatch = predicate.system !== undefined && entry.system !== undefined && entry.system !== predicate.system
@@ -472,7 +487,7 @@ function evaluateCodedPredicate(
   const resolution = (): BillingReasonResolution | undefined => predicate.polarity === 'include'
     ? blockResolution(rule, 'add-one-of', predicate.valueIn.map((member) => typeof member === 'string'
       ? { ...system, code: member }
-      : { ...system, code: member.code, ...(member.qualifiers !== undefined && Object.keys(member.qualifiers).length > 0 ? { qualifiers: member.qualifiers } : {}) }))
+      : { ...system, code: member.code, ...(member.match !== undefined ? { match: member.match } : {}), ...(member.qualifiers !== undefined && Object.keys(member.qualifiers).length > 0 ? { qualifiers: member.qualifiers } : {}) }))
     : blockResolution(rule, 'remove', implicated.map((entry) => ({ ...(entry.system !== undefined ? { system: entry.system } : {}), code: entry.code })))
   return lines.map((line) => ({ reason: reason(notSatisfied, rule, line, { fact: predicate.fact, polarity: predicate.polarity }, resolution()), effect: rule.effect }))
 }
@@ -689,13 +704,16 @@ function lineFactValue(rule: BillingRule, line: BillingLine, name: string): Bill
  */
 function evaluatePerLine(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[], scoped: readonly BillingLine[], name: string): RuleFinding[] | undefined {
   const exception = rule.parameters.exceptWhen as { fact: string } | undefined
-  const gates = [...(rule.requiredFacts ?? []), ...(exception !== undefined ? [exception.fact] : [])]
+  // A diagnosis rule of `account` scope reads its fact from the case alone: no line states it, neither
+  // for the predicate nor for a gate naming the same fact.
+  const caseOnly = rule.class === 'diagnosis-requirement' && (rule.parameters.diagnosis as CodedPredicate).scope === 'account'
+  const gates = [...(rule.requiredFacts ?? []), ...(exception !== undefined ? [exception.fact] : [])].filter((gate) => !caseOnly || gate !== name)
   const overlays = lines.map((line) => {
     const overlay: Record<string, BillingFactValue> = {}
     for (const gate of gates) {
       if (line.facts !== undefined && Object.hasOwn(line.facts, gate)) overlay[gate] = line.facts[gate]!
     }
-    const value = lineFactValue(rule, line, name)
+    const value = caseOnly ? undefined : lineFactValue(rule, line, name)
     if (value !== undefined) overlay[name] = value
     return Object.keys(overlay).length > 0 ? overlay : undefined
   })

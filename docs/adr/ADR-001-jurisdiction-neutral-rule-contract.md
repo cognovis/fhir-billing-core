@@ -270,6 +270,23 @@ beside the canonical decoder, so rule repositories share one implementation; it
 is IO-free and reports only certain findings; a command line that reads rule-set
 files around it, such as the SDK's `fhir-billing-check`, lives outside Core.
 
+cognovis/fhir-billing-core#56 adds three contracts that official diagnosis and
+illness-case rules need, none naming a code system. A `diagnosis-requirement`
+rule may read its fact at `account` scope, on the case facts alone, so a
+diagnosis documented on another Encounter of the same billing case counts and
+no line can narrow or widen the set; the native fact `account.diagnoses` is
+`source-unavailable` unless the producer proves the set complete, so the rule
+fails closed as `DIAGNOSIS_INDETERMINATE` instead of deciding on part of it. A
+coded member with `match: 'prefix'` is a category, such as an ICD-10-GM
+three-character code with its subcodes; members stay disjoint so each code
+still meets its own qualifiers. The counting window `illness-case` spans the
+evaluated calendar quarter and the three before it: an illness case covers the
+quarter it starts in and the three that follow, so these four quarters hold every
+episode that could still be open. Core reads no line dates, so the host resolves
+the quarters and supplies the window, or supplies none and the rule is
+`COUNTING_SCOPE_UNAVAILABLE`. Payload schema 2 and rule semantic major 4 stay:
+an older evaluator refuses the new keys and fails closed.
+
 cognovis/fhir-billing-core#53 reads a site-scoped rule's gates per line. A
 tooth's evidence or exception is a line fact, so reading `requiredFacts` and
 `exceptWhen` once on the case facts let one tooth's exception exempt another

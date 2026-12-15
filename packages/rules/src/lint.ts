@@ -24,6 +24,7 @@ export const BILLING_RULE_LINT_CODES = [
   'SELF_EXCLUSION',
   'OVERLAY_RULE_DOMINATED',
   'STANDARD_THRESHOLD_COLLISION',
+  'CODED_PREDICATE_CONTRADICTION',
 ] as const
 
 export type BillingRuleLintCode = (typeof BILLING_RULE_LINT_CODES)[number]
@@ -47,6 +48,7 @@ const SEVERITY: Readonly<Record<BillingRuleLintCode, BillingRuleLintSeverity>> =
   SELF_EXCLUSION: 'error',
   OVERLAY_RULE_DOMINATED: 'warning',
   STANDARD_THRESHOLD_COLLISION: 'error',
+  CODED_PREDICATE_CONTRADICTION: 'error',
 }
 
 /**
@@ -140,6 +142,7 @@ export function lintBillingRuleComposition(input: BillingRuleCompositionInput): 
   lintSelfExclusions(rules, report)
   lintCompanionContradictions(rules, report)
   lintPairs(rules, report)
+  lintCodedPredicates(rules, report)
   lintDominance(rules, report)
   const sorted = findings.sort((left, right) => compareText(left.code, right.code) || compareRefLists(left.rules, right.rules) || compareText(canonicalizeJson(left.details), canonicalizeJson(right.details)))
   return { ok: !sorted.some((finding) => finding.severity === 'error'), findings: sorted }
@@ -364,6 +367,99 @@ function lintPairs(rules: readonly LayerRule[], report: Report): void {
     }
     if (contradictory) report('PATIENT_ATTRIBUTE_CONTRADICTION', [left, right], { attribute: String(left.rule.parameters.attribute), code: shared[0]! })
   })
+}
+
+interface CodedPredicate {
+  readonly fact: string
+  readonly system?: string
+  readonly polarity: 'include' | 'exclude'
+  readonly scope?: 'line' | 'account'
+  readonly valueIn: readonly (string | { readonly code: string; readonly match?: 'prefix'; readonly qualifiers?: Readonly<Record<string, readonly unknown[]>> })[]
+}
+
+const CODED_PREDICATE_PARAMETER: Readonly<Record<string, string>> = { 'procedure-finding-requirement': 'procedure', 'diagnosis-requirement': 'diagnosis' }
+
+function predicateOf(entry: LayerRule): CodedPredicate {
+  return entry.rule.parameters[CODED_PREDICATE_PARAMETER[entry.rule.class]!] as CodedPredicate
+}
+
+type CodedMember = CodedPredicate['valueIn'][number]
+
+type QualifierValues = Readonly<Record<string, unknown>>
+
+function memberQualifiers(member: CodedMember): Readonly<Record<string, readonly unknown[]>> {
+  return typeof member === 'string' ? {} : member.qualifiers ?? {}
+}
+
+/**
+ * Every qualifier combination an entry that fully meets the member can carry: one value per qualifier
+ * the member names. A member without qualifiers has the one empty combination.
+ */
+function qualifierCombinations(member: CodedMember): readonly QualifierValues[] {
+  return Object.entries(memberQualifiers(member)).reduce<QualifierValues[]>(
+    (combinations, [name, values]) => combinations.flatMap((combination) => [...new Set(values)].map((value) => ({ ...combination, [name]: value }))),
+    [{}],
+  )
+}
+
+/**
+ * Whether the forbidding member meets every entry that meets the admitted member with the given
+ * qualifier combination: the admitted code lies within the forbidding member (an exact code equal to it
+ * or starting with its prefix, a prefix starting with its prefix), and each qualifier the forbidding
+ * member names is pinned by the combination to a value it lists.
+ */
+function memberForbids(forbidding: CodedMember, admitted: CodedMember, combination: QualifierValues): boolean {
+  const code = typeof admitted === 'string' ? admitted : admitted.code
+  const prefix = typeof admitted !== 'string' && admitted.match === 'prefix'
+  const forbiddenCode = typeof forbidding === 'string' ? forbidding : forbidding.code
+  const within = typeof forbidding !== 'string' && forbidding.match === 'prefix' ? code.startsWith(forbiddenCode) : !prefix && code === forbiddenCode
+  return within && Object.entries(memberQualifiers(forbidding)).every(([name, values]) => Object.hasOwn(combination, name) && values.some((listed) => Object.is(combination[name], listed)))
+}
+
+/** Whether the selector selects a line of `code` in `system`, where an unstated line system is one no selector names. */
+function selectsLine(selector: Selector, system: string | undefined, code: string): boolean {
+  return (selector.system === undefined || selector.system === system) && (isEveryCode(selector) || selector.codes.includes(code))
+}
+
+/**
+ * A procedure or diagnosis requirement that the exclusions of the same class always break together: on
+ * one line and one date, exclusions that read the same fact in the same scope, in every system or in the
+ * requirement's own, and that no exception or modifier can lift, forbid every admissible member of the
+ * requirement, in each qualifier combination it admits, between them, so no documented entry satisfies the requirement without breaking one of
+ * them (cognovis/fhir-billing-core#56). The lines checked are each code both selectors name, in the
+ * requirement's selector system or, when it names none, in each system an exclusion names and in a
+ * system none names; the dates checked are the starts of the requirement and of its exclusions.
+ */
+function lintCodedPredicates(rules: readonly LayerRule[], report: Report): void {
+  const coded = rules.filter((item) => Object.hasOwn(CODED_PREDICATE_PARAMETER, item.rule.class) && unconditional(item.rule))
+  const exclusions = coded.filter((item) => predicateOf(item).polarity === 'exclude')
+  for (const include of coded.filter((item) => predicateOf(item).polarity === 'include')) {
+    const required = predicateOf(include)
+    const selector = selectorOf(include.rule, 'selector')!
+    const applicable = exclusions.filter((exclude) => {
+      const forbidden = predicateOf(exclude)
+      // An exclusion of one system forbids nothing a requirement of any system admits in another.
+      return exclude.rule.class === include.rule.class && forbidden.fact === required.fact && (forbidden.scope ?? 'line') === (required.scope ?? 'line')
+        && (forbidden.system === undefined || forbidden.system === required.system) && periodsOverlap(include.rule, exclude.rule)
+    })
+    if (applicable.length === 0) continue
+    const codes = new Set(applicable.flatMap((item) => sharedCodes(selector, selectorOf(item.rule, 'selector')!)))
+    const systems = selector.system !== undefined ? [selector.system] : [...new Set([undefined, ...applicable.map((item) => selectorOf(item.rule, 'selector')!.system)])]
+    const dates = new Set([include.rule.effectiveStart, ...applicable.map((item) => item.rule.effectiveStart).filter((date) => date !== undefined && holdsOn(include.rule, date))])
+    const found = [...codes].flatMap((code) => systems.flatMap((system) => [...dates].map((date) => {
+      const active = applicable.filter((item) => holdsOn(item.rule, date) && selectsLine(selectorOf(item.rule, 'selector')!, system, code))
+      const forbidding = new Set<LayerRule>()
+      // Each qualifier combination of each admissible member needs a forbidding exclusion; different
+      // exclusions may forbid different combinations of one member.
+      const everyForbidden = required.valueIn.every((member) => qualifierCombinations(member).every((combination) => {
+        const by = active.find((item) => predicateOf(item).valueIn.some((forbidden) => memberForbids(forbidden, member, combination)))
+        if (by !== undefined) forbidding.add(by)
+        return by !== undefined
+      }))
+      return everyForbidden ? { code, forbidding } : undefined
+    }))).find((entry) => entry !== undefined)
+    if (found !== undefined) report('CODED_PREDICATE_CONTRADICTION', [include, ...found.forbidding], { class: include.rule.class, fact: required.fact, code: found.code })
+  }
 }
 
 function refOf(entry: LayerRule): BillingRuleLintRuleRef {

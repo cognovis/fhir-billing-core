@@ -42,6 +42,7 @@
         "unique-rule-ids": { "description": "Rule ids are unique within the rule set." },
         "unique-fact-source-facts": { "description": "Each fact-source declaration names a different fact." },
         "unique-coded-codes": { "description": "A procedure or diagnosis predicate names each code once across its string and object valueIn members." },
+        "disjoint-prefix-members": { "description": "No valueIn member of a procedure or diagnosis predicate names a code that starts with the code of another member that has match prefix." },
         "unique-evidence-source-facts": { "description": "The sources of a minimum-evidence-count rule name different facts." },
         "effective-period-order": { "description": "A rule's effectiveStart does not follow its effectiveEnd." },
         "bounded-multiplier-order": { "description": "A bounded-multiplier minimum does not exceed its maximum, and its standardThreshold lies within the bounds." },
@@ -372,12 +373,15 @@
         "additionalProperties": false,
         "properties": {
           "selector": { "$ref": "#/$defs/selector" },
-          "diagnosis": { "description": "The documented diagnoses that must (include) or must not (exclude) be present.", "$ref": "#/$defs/codedPredicate" },
+          "diagnosis": { "description": "The documented diagnoses that must (include) or must not (exclude) be present.", "$ref": "#/$defs/diagnosisPredicate" },
           "countingScope": { "$ref": "#/$defs/countingScope" },
           "exceptWhen": { "$ref": "#/$defs/exceptWhen" },
           "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
         },
-        "examples": [{ "selector": { "codes": ["A100"] }, "diagnosis": { "fact": "diagnoses", "system": "https://example.invalid/diagnoses", "polarity": "include", "valueIn": ["D1", "D2"] } }]
+        "examples": [
+          { "selector": { "codes": ["A100"] }, "diagnosis": { "fact": "diagnoses", "system": "https://example.invalid/diagnoses", "polarity": "include", "valueIn": ["D1", "D2"] } },
+          { "selector": { "codes": ["A100"] }, "diagnosis": { "fact": "account.diagnoses", "system": "https://example.invalid/diagnoses", "polarity": "exclude", "scope": "account", "valueIn": [{ "code": "D5", "match": "prefix" }, "D61"] } }
+        ]
       },
       "provider-eligibility": {
         "description": "Require or forbid a provider qualification group or one of its declared members.",
@@ -511,7 +515,7 @@
       "type": "object",
       "required": ["window", "subject"],
       "properties": {
-        "window": { "description": "The counting window, such as day, quarter or year.", "$ref": "#/$defs/nonEmptyString" },
+        "window": { "description": "The counting window, such as day, quarter, year or illness-case (the evaluated calendar quarter and the three before it).", "$ref": "#/$defs/nonEmptyString" },
         "subject": { "description": "What is counted per window, such as patient.", "$ref": "#/$defs/nonEmptyString" },
         "site": { "description": "Not allowed: this class decides each line on its own or on case facts, so a site would change nothing.", "not": {} }
       }
@@ -521,7 +525,7 @@
       "type": "object",
       "required": ["window", "subject"],
       "properties": {
-        "window": { "description": "The counting window, such as day, quarter or year.", "$ref": "#/$defs/nonEmptyString" },
+        "window": { "description": "The counting window, such as day, quarter, year or illness-case (the evaluated calendar quarter and the three before it).", "$ref": "#/$defs/nonEmptyString" },
         "subject": { "description": "What is counted per window, such as patient.", "$ref": "#/$defs/nonEmptyString" },
         "site": { "description": "Optional: the line fact naming the sites a line is performed on (such as a tooth, jaw or quadrant), one string or a list of unique strings; the rule counts and compares only lines sharing a site, and a line it reads without readable sites makes it COUNTING_SCOPE_UNAVAILABLE.", "$ref": "#/$defs/nonEmptyString" }
       }
@@ -544,23 +548,40 @@
         "fact": { "description": "The fact that carries the documented codes.", "$ref": "#/$defs/nonEmptyString" },
         "system": { "description": "The code system of the codes.", "$ref": "#/$defs/nonEmptyString" },
         "polarity": { "$ref": "#/$defs/polarity" },
-        "valueIn": {
-          "description": "Admissible codes, each once: a code, or an object with the code and its own qualifier alternation.",
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "anyOf": [
-              { "$ref": "#/$defs/nonEmptyString" },
-              {
-                "type": "object",
-                "required": ["code"],
-                "additionalProperties": false,
-                "properties": { "code": { "$ref": "#/$defs/nonEmptyString" }, "qualifiers": { "$ref": "#/$defs/alternationMap" } }
-              }
-            ]
+        "valueIn": { "$ref": "#/$defs/codedMembers" }
+      }
+    },
+    "diagnosisPredicate": {
+      "type": "object",
+      "required": ["fact", "polarity", "valueIn"],
+      "additionalProperties": false,
+      "properties": {
+        "fact": { "description": "The fact that carries the documented codes, such as diagnoses or account.diagnoses.", "$ref": "#/$defs/nonEmptyString" },
+        "system": { "description": "The code system of the codes.", "$ref": "#/$defs/nonEmptyString" },
+        "polarity": { "$ref": "#/$defs/polarity" },
+        "scope": { "description": "Optional: where the fact is read. line (default) reads the line value before the case fact; account reads the case fact alone, the diagnoses of the whole billing case, which a producer leaves source-unavailable unless it proves the set complete.", "enum": ["line", "account"] },
+        "valueIn": { "$ref": "#/$defs/codedMembers" }
+      }
+    },
+    "codedMembers": {
+      "description": "Admissible codes, each once: a code, or an object with the code, optionally match prefix for a category, and its own qualifier alternation.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "anyOf": [
+          { "$ref": "#/$defs/nonEmptyString" },
+          {
+            "type": "object",
+            "required": ["code"],
+            "additionalProperties": false,
+            "properties": {
+              "code": { "$ref": "#/$defs/nonEmptyString" },
+              "match": { "description": "prefix: the member admits every documented code that starts with code, the category itself included (such as M54 for M54.1 and M54.16); absent: code exactly.", "const": "prefix" },
+              "qualifiers": { "$ref": "#/$defs/alternationMap" }
+            }
           }
-        }
+        ]
       }
     },
     "alternationMap": {
@@ -613,7 +634,7 @@
           "description": "A dot-separated name, never a native fact and never a system|code Observation fact.",
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)*$",
-          "not": { "enum": ["patient.age", "patient.gender", "encounter.class", "diagnoses", "provider.qualifications"] }
+          "not": { "enum": ["patient.age", "patient.gender", "encounter.class", "diagnoses", "provider.qualifications", "account.diagnoses"] }
         },
         "from": { "description": "The resource the path starts from.", "enum": ["patient", "coverage", "account", "encounter", "performer", "performer-role", "charge-item"] },
         "path": { "$ref": "#/$defs/factSourcePath" },
