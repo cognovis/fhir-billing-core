@@ -48,6 +48,7 @@ export const mixedClassRuleSet: BillingRuleSet = {
     { id: 'mixed-14-quota-degression', class: 'quota-degression', mustUnderstand: true, effect: 'reject', priority: 14, parameters: { selector, threshold: { stated: true, quantity: 5 }, adjustment: { stated: true, factor: '0.8500' }, scopeAxes: { 'quota-period': ['synthetic-period'] } } },
     { id: 'mixed-15-minimum-evidence', class: 'minimum-evidence-count', mustUnderstand: true, effect: 'reject', priority: 15, parameters: { selector, minimum: 3, sources: [{ fact: 'evidence-alpha', credit: 1 }, { fact: 'evidence-beta', credit: 1, maximumCredit: 1 }] } },
     { id: 'mixed-16-contract-code-list', class: 'contract-code-list', mustUnderstand: true, effect: 'reject', priority: 16, parameters: { selector, permitted: { codes: ['SYN-1'] } } },
+    { id: 'mixed-17-practitioner-volume-quota', class: 'practitioner-volume-quota', mustUnderstand: true, effect: 'reject', priority: 17, parameters: { selector, quota: { fact: 'practitioner-quota' } } },
   ],
 }
 
@@ -67,6 +68,7 @@ export const mixedClassCase = (id: string, facts: BillingCase['facts'] = {}): Bi
     'quota-period': 'synthetic-period',
     'evidence-alpha': 2,
     'evidence-beta': 1,
+    'practitioner-quota': { quarter: '2026-Q3', practitioner: 'synthetic-role', site: 'synthetic-site', limit: 10, billedCount: 3, pendingCount: 1 },
     ...facts,
   },
 })

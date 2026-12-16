@@ -196,9 +196,10 @@ function blockResolution(rule: BillingRule, action: BillingReasonResolution['act
   return { action, codes: unique }
 }
 
+/** `advisory` findings go to the result's advisories and never change the outcome. */
 interface RuleFinding {
   reason: BillingReason
-  effect: 'reject' | 'needs-review'
+  effect: 'reject' | 'needs-review' | 'advisory'
 }
 
 interface FactResolution {
@@ -224,7 +225,10 @@ function isBillingFactState(value: unknown): value is BillingFact['state'] {
 
 function resolveFact(input: BillingCase, name: string): FactResolution {
   if (!Object.hasOwn(input.facts, name)) return { available: false, value: undefined }
-  const fact = input.facts[name]
+  return resolveFactValue(input.facts[name])
+}
+
+function resolveFactValue(fact: BillingFactValue | undefined): FactResolution {
   if (isBillingFact(fact)) {
     if (fact.state === 'known') return { available: true, value: fact.value }
     if (fact.state === 'known-absent') return { available: true, value: undefined }
@@ -336,8 +340,8 @@ function linesForScope(rule: BillingRule, input: BillingCase): readonly BillingL
   return lines
 }
 
-function reviewFinding(code: BillingReason['code'], rule: BillingRule, details?: BillingReason['details']): RuleFinding {
-  return { reason: { code, ruleId: rule.id, ...(details ? { details } : {}) }, effect: 'needs-review' }
+function reviewFinding(code: BillingReason['code'], rule: BillingRule, details?: BillingReason['details'], line?: BillingLine): RuleFinding {
+  return { reason: reason(code, rule, line, details), effect: 'needs-review' }
 }
 
 type FactPrimitive = string | number | boolean | null
@@ -930,6 +934,8 @@ function evaluateClass(rule: BillingRule, input: BillingCase, lines: readonly Bi
       if (parameters.countingScope !== undefined) return lines.reduce((total, line) => total + line.quantity, 0) > maximum ? applicable : []
       return findings(lines.filter((line) => line.quantity > maximum).map((line) => reason('QUOTA_DEGRESSION_APPLICABLE', rule, line, { factor: String(adjustment.factor) })))
     }
+    case 'practitioner-volume-quota':
+      return evaluatePractitionerQuota(rule, input, lines)
     case 'minimum-evidence-count': {
       const minimum = parameters.minimum as number
       const sources = parameters.sources as readonly MinimumEvidenceSource[]
@@ -960,6 +966,108 @@ function evaluateClass(rule: BillingRule, input: BillingCase, lines: readonly Bi
   }
 }
 
+const QUOTA_SNAPSHOT_COUNTS = ['limit', 'billedCount', 'pendingCount'] as const
+const QUOTA_SNAPSHOT_MEMBERS: ReadonlySet<string> = new Set(['quarter', 'practitioner', 'site', ...QUOTA_SNAPSHOT_COUNTS, 'baselineCount', 'baselineAsOf'])
+
+interface QuotaSnapshot {
+  readonly key: string
+  readonly identity: string
+  readonly details: { quarter: string; practitioner: string; site: string; limit: number; used: number }
+}
+
+/** The ISO date's calendar quarter as `YYYY-QN`, or `undefined` when it is no ISO date. */
+function isoQuarter(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  try {
+    parseDate(value, 'baselineAsOf')
+  } catch {
+    return undefined
+  }
+  return `${value.slice(0, 4)}-Q${Math.ceil(Number(value.slice(5, 7)) / 3)}`
+}
+
+/**
+ * The quota snapshot a line counts against: `undefined` when the fact is `known-absent` (no quota
+ * applies), else the snapshot or the name of the first member that cannot be read (`snapshot` for the
+ * whole). Only the explicit `known-absent` state exempts a line; a `known` value that is `undefined` is
+ * unreadable like any other.
+ */
+function quotaSnapshot(fact: BillingFactValue | undefined, present: boolean): QuotaSnapshot | string | undefined {
+  if (isBillingFact(fact) && fact.state === 'known-absent') return undefined
+  const value = present ? resolveFactValue(fact) : { available: false, value: undefined }
+  if (!value.available) return 'snapshot'
+  const stated = value.value
+  if (!isRecord(stated)) return 'snapshot'
+  const unknown = Object.keys(stated).sort().find((member) => !QUOTA_SNAPSHOT_MEMBERS.has(member))
+  if (unknown !== undefined) return unknown
+  if (typeof stated.quarter !== 'string' || !/^\d{4}-Q[1-4]$/.test(stated.quarter)) return 'quarter'
+  for (const member of ['practitioner', 'site'] as const) {
+    if (typeof stated[member] !== 'string' || !stated[member]) return member
+  }
+  const count = (member: string) => Number.isSafeInteger(stated[member]) && (stated[member] as number) >= 0
+  const invalid = QUOTA_SNAPSHOT_COUNTS.find((member) => !count(member))
+  if (invalid !== undefined) return invalid
+  const baselineCount = stated.baselineCount === undefined ? 0 : stated.baselineCount
+  if (stated.baselineCount !== undefined && !count('baselineCount')) return 'baselineCount'
+  // The cutoff says which volume the baseline already holds; a positive baseline without it is unreadable.
+  if ((stated.baselineAsOf !== undefined || (baselineCount as number) > 0) && isoQuarter(stated.baselineAsOf) !== stated.quarter) return 'baselineAsOf'
+  const used = (baselineCount as number) + (stated.billedCount as number) + (stated.pendingCount as number)
+  if (!Number.isSafeInteger(used)) return 'used'
+  // Without a baseline the counts cover the whole quarter, so a cutoff carries no meaning and two
+  // snapshots that differ only in it, or in an explicit zero baseline, state the same quota.
+  const normalized = [stated.quarter, stated.practitioner, stated.site, stated.limit, stated.billedCount, stated.pendingCount, baselineCount, baselineCount === 0 ? null : stated.baselineAsOf]
+  return {
+    key: canonicalizeJson([stated.quarter, stated.practitioner, stated.site]),
+    identity: canonicalizeJson(normalized),
+    details: { quarter: stated.quarter, practitioner: stated.practitioner as string, site: stated.site as string, limit: stated.limit as number, used },
+  }
+}
+
+/**
+ * A `practitioner-volume-quota` rule (cognovis/fhir-billing-core#58). Each line reads its own snapshot
+ * fact, else the case fact. Lines of one quarter, practitioner and site share one quota: they are blocked
+ * together when `used` plus their summed quantity exceeds `limit`, and the quota's capacity is an
+ * advisory whatever the decision. A line whose snapshot cannot be read, or lines of one quota that state
+ * different snapshots, leave the whole rule `PRACTITIONER_QUOTA_UNAVAILABLE` on those lines and decide
+ * nothing else, because the unread volume could belong to any quota.
+ */
+function evaluatePractitionerQuota(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[]): RuleFinding[] {
+  const fact = (rule.parameters.quota as { fact: string }).fact
+  const quotas = new Map<string, { snapshot: QuotaSnapshot; lines: BillingLine[]; conflict: boolean }>()
+  const unreadable = new Map<BillingLine, BillingReason['details']>()
+  for (const line of lines) {
+    const own = line.facts !== undefined && Object.hasOwn(line.facts, fact)
+    const raw = own ? line.facts![fact] : input.facts[fact]
+    const snapshot = quotaSnapshot(raw, own || Object.hasOwn(input.facts, fact))
+    const cause = isBillingFact(raw) ? raw.cause : undefined
+    if (snapshot === undefined) continue
+    if (typeof snapshot === 'string') {
+      unreadable.set(line, { fact, field: snapshot, ...(cause !== undefined ? { cause } : {}) })
+      continue
+    }
+    const quota = quotas.get(snapshot.key)
+    if (quota === undefined) quotas.set(snapshot.key, { snapshot, lines: [line], conflict: false })
+    else {
+      quota.lines.push(line)
+      if (quota.snapshot.identity !== snapshot.identity) quota.conflict = true
+    }
+  }
+  for (const quota of quotas.values()) {
+    if (quota.conflict) for (const line of quota.lines) unreadable.set(line, { fact, field: 'snapshot' })
+  }
+  if (unreadable.size > 0) return lines.filter((line) => unreadable.has(line)).map((line) => reviewFinding('PRACTITIONER_QUOTA_UNAVAILABLE', rule, unreadable.get(line), line))
+  const output: RuleFinding[] = []
+  const advisories: RuleFinding[] = []
+  for (const quota of quotas.values()) {
+    const { limit, used } = quota.snapshot.details
+    const candidateQuantity = quota.lines.reduce((total, line) => total + line.quantity, 0)
+    const details = { ...quota.snapshot.details, remaining: Math.max(0, limit - used), candidateQuantity }
+    advisories.push({ reason: reason('PRACTITIONER_QUOTA_CAPACITY', rule, undefined, details), effect: 'advisory' })
+    if (used + candidateQuantity > limit) output.push(...quota.lines.map((line) => ({ reason: reason('PRACTITIONER_QUOTA_EXCEEDED', rule, line, details), effect: rule.effect })))
+  }
+  return [...output, ...advisories]
+}
+
 /**
  * Names the producing rule's provenance on each of its findings, as the rule states it. Provenance is
  * informative: it is attached after evaluation and never changes an outcome, a code or a detail.
@@ -973,7 +1081,11 @@ function attributed(rule: BillingRule, findings: readonly RuleFinding[]): RuleFi
 /** The result plus every axis reason with the effect that routed it; withheld admission reasons are `needs-review`. */
 interface CaseEvaluation {
   result: BillingResult
-  findings: readonly RuleFinding[]
+  findings: readonly BillingFinding[]
+}
+
+function isAxisFinding(finding: RuleFinding): finding is BillingFinding {
+  return finding.effect !== 'advisory'
 }
 
 function evaluateCase(compiled: CompiledRuleSet, input: BillingCase): CaseEvaluation {
@@ -998,17 +1110,22 @@ function evaluateCase(compiled: CompiledRuleSet, input: BillingCase): CaseEvalua
   } finally {
     CASE_LINES.delete(input)
   }
-  const rejecting = evaluated.filter((finding) => finding.effect === 'reject')
-  const review = evaluated.filter((finding) => finding.effect === 'needs-review')
+  const axis = evaluated.filter(isAxisFinding)
+  const rejecting = axis.filter((finding) => finding.effect === 'reject')
+  const review = axis.filter((finding) => finding.effect === 'needs-review')
   const outcome = rejecting.length > 0 ? 'rejected' : review.length > 0 ? 'needs-review' : 'accepted'
   // A partial edition is admitted, so only its decoded rules were checked: say so on a decided result.
   const partial = compiled.admission.catalog.completeness === 'partial' || compiled.admission.ruleSet.completeness === 'partial'
+  const advisories: BillingReason[] = [
+    ...(partial && outcome !== 'needs-review' ? [{ code: 'CATALOG_PARTIAL', details: { edition: compiled.admission.catalog.edition } } as const] : []),
+    ...evaluated.filter((finding) => finding.effect === 'advisory').map((finding) => finding.reason),
+  ]
   return {
     result: {
       outcome,
       reason: outcome === 'accepted' ? { code: 'ELIGIBLE' } : outcome === 'rejected' ? { code: 'RULE_REJECTED' } : review[0]!.reason,
       axisReasons: [...rejecting, ...review].map((finding) => finding.reason),
-      ...(partial && outcome !== 'needs-review' ? { advisories: [{ code: 'CATALOG_PARTIAL', details: { edition: compiled.admission.catalog.edition } }] } : {}),
+      ...(advisories.length > 0 ? { advisories } : {}),
       evaluatedRuleIds: activeRules.map((rule) => rule.id),
       engineVersion: BILLING_ENGINE_VERSION,
     },
@@ -1143,7 +1260,7 @@ function compareFindings(left: BillingConformanceFinding, right: BillingConforma
     || compareOptional(left.details === undefined ? undefined : canonicalizeJson(left.details), right.details === undefined ? undefined : canonicalizeJson(right.details))
 }
 
-function conformanceFinding(finding: RuleFinding): BillingConformanceFinding {
+function conformanceFinding(finding: BillingFinding): BillingConformanceFinding {
   const { code, ruleId, lineId, details, resolution, sources, evidenceLevel } = finding.reason
   return {
     code,

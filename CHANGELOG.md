@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.48.0] - 2026-12-16
+
+### Added
+
+- The rule class `practitioner-volume-quota` caps one practitioner role's
+  volume of a code group in one calendar quarter, counted across patients,
+  such as a statutory seat's examinations. It reads a quota snapshot
+  (`BillingPractitionerQuotaSnapshot`: `quarter`, `practitioner`, `site`,
+  `limit`, `billedCount`, `pendingCount`, optional `baselineCount` with its
+  in-quarter cutoff `baselineAsOf`) from the line's fact named by
+  `quota.fact`, else the case fact. Lines of one quota are blocked with
+  `PRACTITIONER_QUOTA_EXCEEDED` when `used` plus their quantity exceeds
+  `limit`. A missing, malformed or incomplete snapshot, or two lines of one
+  quota stating different snapshots, is `PRACTITIONER_QUOTA_UNAVAILABLE` with
+  `details.field`, never allowed; `known-absent` states that no quota applies
+  (cognovis/fhir-billing-core#58).
+- `PRACTITIONER_QUOTA_CAPACITY` is an advisory on every result with a decided
+  quota, whatever the outcome: `quarter`, `practitioner`, `site`, `limit`,
+  `used`, `remaining` (`max(0, limit - used)`) and `candidateQuantity`
+  (cognovis/fhir-billing-core#58).
+
+### Changed
+
+- The rule-set JSON Schema gains `$defs/ruleClassParameters/practitioner-volume-quota`,
+  which refuses `countingScope`. An evaluator before 0.48.0 refuses the class as
+  an unsupported must-understand rule and fails closed.
+
 ## [0.47.0] - 2026-12-15
 
 ### Added

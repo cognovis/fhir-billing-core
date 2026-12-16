@@ -98,6 +98,7 @@ export const BILLING_RULE_CLASS_DEFINITIONS: Readonly<Record<GenericRuleClass, R
   'provider-eligibility': { requiredParameters: ['selector', 'provider'], description: 'Require or forbid a provider qualification group or one of its declared members.' },
   'quota-degression': { requiredParameters: ['selector', 'threshold', 'adjustment'], description: 'Apply a stated volume adjustment above a stated quantity threshold, and flag either parameter when the source leaves it unstated.' },
   'minimum-evidence-count': { requiredParameters: ['selector', 'minimum', 'sources'], description: 'Require a minimum total from named numeric evidence sources with individually bounded contributions.' },
+  'practitioner-volume-quota': { requiredParameters: ['selector', 'quota'], description: "Compare a practitioner role's quarterly volume of a code group, counted across patients, plus the evaluated lines against the quota's limit, and report the remaining capacity." },
 }
 
 export const BILLING_INTERPRETABLE_UNITS = {
@@ -354,6 +355,7 @@ const STRICT_CLASS_PARAMETERS: Partial<Record<GenericRuleClass, readonly string[
   'quota-degression': ['selector', 'threshold', 'adjustment', 'scopeAxes'],
   'minimum-evidence-count': ['selector', 'minimum', 'sources'],
   'contract-code-list': ['selector', 'permitted'],
+  'practitioner-volume-quota': ['selector', 'quota'],
 }
 
 function assertRuleParameters(rule: BillingRule): void {
@@ -462,6 +464,12 @@ function assertRuleParameters(rule: BillingRule): void {
       assertPositiveSafeInteger(source.credit, `${label} credit`)
       if (source.maximumCredit !== undefined) assertPositiveSafeInteger(source.maximumCredit, `${label} maximumCredit`)
     }
+  } else if (rule.class === 'practitioner-volume-quota') {
+    if (!isRecord(parameters.quota)) throw new BillingInputError(`Rule ${rule.id} quota must be an object.`)
+    assertOnlyKeys(parameters.quota, ['fact'], `Rule ${rule.id} quota`)
+    assertNonEmptyString(parameters.quota.fact, `Rule ${rule.id} quota fact`)
+    // The quota counts across patients from its snapshot, so a counting window of the case cannot apply.
+    if (parameters.countingScope !== undefined) throw new BillingInputError(`Rule ${rule.id} countingScope is not allowed: a practitioner volume quota counts from its snapshot.`)
   }
   // Last, so a named migration refusal such as the removed top-level fact keeps its own message.
   const permitted = STRICT_CLASS_PARAMETERS[rule.class as GenericRuleClass]

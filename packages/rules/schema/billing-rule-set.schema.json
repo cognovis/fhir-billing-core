@@ -93,7 +93,8 @@
           "examples": [
             "quantity-limit", "value-limit", "mutual-exclusion", "companion-required", "bounded-multiplier", "accompanying-information-required",
             "patient-attribute-constraint", "contract-participation", "contract-code-list", "setting-constraint", "prior-authorization-required",
-            "procedure-finding-requirement", "diagnosis-requirement", "provider-eligibility", "quota-degression", "minimum-evidence-count"
+            "procedure-finding-requirement", "diagnosis-requirement", "provider-eligibility", "quota-degression", "minimum-evidence-count",
+            "practitioner-volume-quota"
           ]
         },
         "mustUnderstand": { "description": "Whether an evaluator that does not know the class must refuse the rule set (true) or may skip the rule (false).", "type": "boolean" },
@@ -110,7 +111,8 @@
           "if": { "required": ["class"], "properties": { "class": { "enum": [
             "quantity-limit", "value-limit", "mutual-exclusion", "companion-required", "bounded-multiplier", "accompanying-information-required",
             "patient-attribute-constraint", "contract-participation", "contract-code-list", "setting-constraint", "prior-authorization-required",
-            "procedure-finding-requirement", "diagnosis-requirement", "provider-eligibility", "quota-degression", "minimum-evidence-count"
+            "procedure-finding-requirement", "diagnosis-requirement", "provider-eligibility", "quota-degression", "minimum-evidence-count",
+            "practitioner-volume-quota"
           ] } } },
           "then": { "properties": { "requiredFacts": { "$ref": "#/$defs/uniqueStrings" } } }
         },
@@ -136,7 +138,8 @@
         { "if": { "required": ["class"], "properties": { "class": { "const": "diagnosis-requirement" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/diagnosis-requirement" } } } },
         { "if": { "required": ["class"], "properties": { "class": { "const": "provider-eligibility" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/provider-eligibility" } } } },
         { "if": { "required": ["class"], "properties": { "class": { "const": "quota-degression" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/quota-degression" } } } },
-        { "if": { "required": ["class"], "properties": { "class": { "const": "minimum-evidence-count" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/minimum-evidence-count" } } } }
+        { "if": { "required": ["class"], "properties": { "class": { "const": "minimum-evidence-count" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/minimum-evidence-count" } } } },
+        { "if": { "required": ["class"], "properties": { "class": { "const": "practitioner-volume-quota" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/practitioner-volume-quota" } } } }
       ]
     },
     "ruleClassParameters": {
@@ -488,6 +491,27 @@
           "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
         },
         "examples": [{ "selector": { "codes": ["A100"] }, "minimum": 3, "sources": [{ "fact": "evidence.visits", "credit": 1, "maximumCredit": 2 }, { "fact": "evidence.reports", "credit": 2 }] }]
+      },
+      "practitioner-volume-quota": {
+        "description": "Compare a practitioner role's quarterly volume of a code group, counted across patients, plus the evaluated lines against the quota's limit, and report the remaining capacity.",
+        "type": "object",
+        "required": ["selector", "quota"],
+        "additionalProperties": false,
+        "properties": {
+          "selector": { "$ref": "#/$defs/selector" },
+          "quota": {
+            "description": "Where the quarterly volume snapshot is read: a line fact of that name, else the case fact. The snapshot states quarter (YYYY-QN), practitioner, site, limit, billedCount, pendingCount and optionally baselineCount with its in-quarter cutoff baselineAsOf; state known-absent means no quota applies, any unreadable snapshot needs review.",
+            "type": "object",
+            "required": ["fact"],
+            "additionalProperties": false,
+            "properties": {
+              "fact": { "description": "The fact that carries the quota snapshot.", "$ref": "#/$defs/nonEmptyString" }
+            }
+          },
+          "exceptWhen": { "$ref": "#/$defs/exceptWhen" },
+          "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
+        },
+        "examples": [{ "selector": { "codes": ["A100", "A101"] }, "quota": { "fact": "practitioner.quarterly-volume" } }]
       }
     },
     "selector": {

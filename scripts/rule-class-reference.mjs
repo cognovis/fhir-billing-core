@@ -49,6 +49,14 @@ function rows(schema, name, property, required) {
   })]
 }
 
+/** Which shared parameters a class takes: all, none, or the ones it names. */
+function sharedTaken(definition) {
+  const taken = SHARED.filter((name) => name in definition.properties)
+  if (taken.length === SHARED.length) return 'takes the shared parameters'
+  if (taken.length === 0) return 'takes no shared parameters'
+  return `takes only the shared parameters ${taken.map((name) => `\`${name}\``).join(' and ')}`
+}
+
 function sentence(text) {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
@@ -64,7 +72,8 @@ export function renderRuleClassReference(schema) {
   const lines = [
     'Each generic rule class reads the parameters below; the JSON Schema checks them per `class`. A',
     'class Billing Core does not know takes any `parameters` object. Every class except',
-    '`contract-code-list` also accepts the shared optional parameters:',
+    '`contract-code-list` also accepts the shared optional parameters, `practitioner-volume-quota` all but',
+    '`countingScope`:',
     '',
     '| Parameter | Meaning |',
     '| --- | --- |',
@@ -81,7 +90,7 @@ export function renderRuleClassReference(schema) {
       '',
       definition.description,
       '',
-      `*${definition.additionalProperties === false ? 'Closed' : 'Open'}; takes ${SHARED.every((name) => name in definition.properties) ? 'the' : 'no'} shared parameters.*`,
+      `*${definition.additionalProperties === false ? 'Closed' : 'Open'}; ${sharedTaken(definition)}.*`,
       '',
       '| Parameter | Required | Meaning |',
       '| --- | --- | --- |',
