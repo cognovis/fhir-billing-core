@@ -287,6 +287,20 @@ the quarters and supplies the window, or supplies none and the rule is
 `COUNTING_SCOPE_UNAVAILABLE`. Payload schema 2 and rule semantic major 4 stay:
 an older evaluator refuses the new keys and fails closed.
 
+cognovis/fhir-billing-core#58 adds `practitioner-volume-quota`, a volume cap
+that counts across patients: one practitioner role's quarterly volume of a code
+group, such as a statutory seat's examinations. Every counting window of a case
+is patient-scoped, so Core cannot count this volume from the case. The host
+counts it and states a snapshot (quarter, practitioner, site, limit, billed,
+pending and an optional baseline with its in-quarter cutoff) as an ordinary
+fact; Core stays IO-free and names no clinical domain. Core decides allow or
+block from the snapshot and the evaluated lines and returns the remaining
+capacity as the advisory `PRACTITIONER_QUOTA_CAPACITY`, so no caller recomputes
+it. A snapshot Core cannot read in full is `PRACTITIONER_QUOTA_UNAVAILABLE`,
+never zero volume, because an unread count would allow billing over the quota.
+Payload schema 2 and rule semantic major 4 stay: an older evaluator refuses the
+must-understand class and fails closed.
+
 cognovis/fhir-billing-core#53 reads a site-scoped rule's gates per line. A
 tooth's evidence or exception is a line fact, so reading `requiredFacts` and
 `exceptWhen` once on the case facts let one tooth's exception exempt another

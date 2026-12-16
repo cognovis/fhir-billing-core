@@ -33,7 +33,7 @@ const baseCase: BillingCase = {
 const publishedClasses: readonly string[] = [
   'accompanying-information-required', 'bounded-multiplier', 'companion-required',
   'contract-code-list', 'contract-participation', 'diagnosis-requirement', 'minimum-evidence-count', 'mutual-exclusion',
-  'patient-attribute-constraint', 'prior-authorization-required',
+  'patient-attribute-constraint', 'practitioner-volume-quota', 'prior-authorization-required',
   'procedure-finding-requirement', 'provider-eligibility', 'quantity-limit',
   'quota-degression', 'setting-constraint', 'value-limit',
 ]

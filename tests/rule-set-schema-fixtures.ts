@@ -42,6 +42,7 @@ export const CLASS_PARAMETERS: Readonly<Record<string, JsonObject>> = {
   'provider-eligibility': { selector: { codes: ['A100'] }, provider: { fact: 'provider.qualifications', polarity: 'include', qualifications: [{ group: 'surgery' }] } },
   'quota-degression': { selector: { codes: ['A100'] }, threshold: { stated: true, quantity: 10 }, adjustment: { stated: true, factor: '0.75' } },
   'minimum-evidence-count': { selector: { codes: ['A100'] }, minimum: 2, sources: [{ fact: 'evidence.visits', credit: 1 }] },
+  'practitioner-volume-quota': { selector: { codes: ['A100'] }, quota: { fact: 'practitioner.quarterly-volume' } },
 }
 
 export function rule(ruleClass: string, parameters: Json, extra: JsonObject = {}): JsonObject {
@@ -373,6 +374,13 @@ export const RULE_SET_FIXTURES: readonly RuleSetFixture[] = [
   decoderOnly('duplicate evidence source facts', 'unique-evidence-source-facts', withParameters('minimum-evidence-count', { sources: [{ fact: 'f', credit: 1 }, { fact: 'f', credit: 2 }] })),
   reject('evidence credit zero', withParameters('minimum-evidence-count', { sources: [{ fact: 'f', credit: 0 }] })),
   reject('evidence maximumCredit zero', withParameters('minimum-evidence-count', { sources: [{ fact: 'f', credit: 1, maximumCredit: 0 }] })),
+
+  // practitioner-volume-quota (cognovis/fhir-billing-core#58)
+  accept('practitioner volume quota with an exception', withParameters('practitioner-volume-quota', { exceptWhen: { fact: 'schein.emergency', valueIn: [true] } })),
+  reject('practitioner volume quota without quota', withParameters('practitioner-volume-quota', {}, ['quota'])),
+  reject('practitioner volume quota with an empty fact', withParameters('practitioner-volume-quota', { quota: { fact: '' } })),
+  reject('practitioner volume quota with a static limit', withParameters('practitioner-volume-quota', { quota: { fact: 'f', limit: 3 } })),
+  reject('practitioner volume quota with a counting scope', withParameters('practitioner-volume-quota', { countingScope: { window: 'quarter', subject: 'patient' } })),
 
   // Fact-source declarations
   accept('fact source', withFactSource(FACT_SOURCE)),

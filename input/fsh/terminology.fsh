@@ -30,6 +30,7 @@ Description: "Jurisdiction-neutral algorithms implemented by the Core reference 
 * #quota-degression "Quota Degression"
 * #minimum-evidence-count "Minimum evidence count"
 * #contract-code-list "Contract code list"
+* #practitioner-volume-quota "Practitioner volume quota" "Compares a practitioner role's quarterly volume of a code group, counted across patients by the host, plus the evaluated lines against the quota's limit, and reports the remaining capacity."
 
 CodeSystem: BillingOutcomeCS
 Id: billing-outcome
@@ -53,6 +54,7 @@ Description: "Hierarchical coarse and axis-level reasons emitted by the referenc
 * #ELIGIBLE "Eligible"
 * #CATALOG_PARTIAL "Catalog edition partial" "Advisory that accompanies an allow or a rule block and never changes the decision: the admitted catalog edition declares partial source completeness, so only its decoded rules were evaluated and constraints its publisher has not decoded were not checked."
 * #ACCOUNT_OWNER_PRACTICE_DIFFERS "Account owner in another practice" "Advisory that accompanies an allow or a rule block and never changes the decision: the owner of the evaluated Account belongs to another practice (KV-Arztpraxis) on a line's service date than the line's site, whose practice alone decides the counting windows."
+* #PRACTITIONER_QUOTA_CAPACITY "Practitioner quota capacity" "Advisory that never changes the decision: the limit, used volume and remaining capacity of one practitioner volume quota a rule decided, with the quantity the evaluated lines add."
 * #RULE_REJECTED "Rule rejected"
 * #RULE_REJECTED #QUANTITY_CAP_EXCEEDED "Quantity cap exceeded"
 * #RULE_REJECTED #VALUE_CAP_APPLICABLE "Value cap applicable"
@@ -72,6 +74,7 @@ Description: "Hierarchical coarse and axis-level reasons emitted by the referenc
 * #RULE_REJECTED #QUOTA_DEGRESSION_APPLICABLE "Quota degression applicable"
 * #RULE_REJECTED #MINIMUM_EVIDENCE_NOT_MET "Minimum evidence not met"
 * #RULE_REJECTED #CONTRACT_CODE_NOT_PERMITTED "Contract code not permitted"
+* #RULE_REJECTED #PRACTITIONER_QUOTA_EXCEEDED "Practitioner quota exceeded" "The practitioner role's used quarterly volume plus the evaluated lines exceeds the quota's limit."
 * #NEEDS_REVIEW "Needs review"
 * #NEEDS_REVIEW #ADMISSION_INCOMPLETE "Admission incomplete"
 * #NEEDS_REVIEW #EDITION_UNAVAILABLE "Edition unavailable"
@@ -97,6 +100,7 @@ Description: "Hierarchical coarse and axis-level reasons emitted by the referenc
 * #NEEDS_REVIEW #PATIENT_ATTRIBUTE_UNIT_UNAVAILABLE "Patient attribute unit unavailable"
 * #NEEDS_REVIEW #ACCOMPANYING_INFORMATION_INDETERMINATE "Accompanying information indeterminate"
 * #NEEDS_REVIEW #MINIMUM_EVIDENCE_INDETERMINATE "Minimum evidence indeterminate"
+* #NEEDS_REVIEW #PRACTITIONER_QUOTA_UNAVAILABLE "Practitioner quota unavailable" "The quarterly volume snapshot of a line is missing, malformed or contradicts another line's snapshot of the same quota, so the quota is never assumed to allow."
 
 ValueSet: BillingOutcomeVS
 Id: billing-outcome

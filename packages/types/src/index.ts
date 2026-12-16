@@ -11,7 +11,7 @@ export {
   type R4Resource,
 } from './generated.js'
 
-export const BILLING_CORE_VERSION = '0.47.0' as const
+export const BILLING_CORE_VERSION = '0.48.0' as const
 export const BILLING_RULE_SEMANTIC_MAJOR = 4 as const
 export const BILLING_RULE_PAYLOAD_SCHEMA_VERSION = 2 as const
 export const BILLING_ARTIFACT_KIND_SYSTEM = 'https://fhir.cognovis.de/billing-core/sid/artifact-kind' as const
@@ -181,6 +181,7 @@ export type GenericRuleClass =
   | 'provider-eligibility'
   | 'quota-degression'
   | 'minimum-evidence-count'
+  | 'practitioner-volume-quota'
 
 export type BillingRuleEffect = 'reject' | 'needs-review'
 
@@ -306,6 +307,50 @@ export type BillingContractParticipationParameters = {
   readonly selector: { readonly system?: string; readonly codes: readonly string[] }
   readonly contract?: string
   readonly contracts?: readonly string[]
+}
+
+/**
+ * The parameters of a `practitioner-volume-quota` rule (cognovis/fhir-billing-core#58): the selector names
+ * the code group the quota counts, `quota.fact` the fact that carries each line's
+ * {@link BillingPractitionerQuotaSnapshot}. The rule takes no counting scope: its count is the snapshot's,
+ * across patients, never a window of the case. A type alias, so a value of it fits `BillingRule.parameters`.
+ */
+export type BillingPractitionerVolumeQuotaParameters = {
+  readonly selector: { readonly system?: string; readonly codes: readonly string[] }
+  readonly quota: { readonly fact: string }
+}
+
+/**
+ * One practitioner role's quarterly volume of one code group at one site, as the host resolved it
+ * (cognovis/fhir-billing-core#58). A `practitioner-volume-quota` rule reads it from the line's own fact
+ * named by `quota.fact`, else from the case fact of that name. The host picks the snapshot of the quarter
+ * that holds the line's service date.
+ *
+ * - `quarter` is the calendar quarter `YYYY-QN`; `practitioner` (such as a PractitionerRole or physician
+ *   number) and `site` (such as the practice) are opaque non-empty keys. Lines whose snapshots share
+ *   quarter, practitioner and site count against one quota and must state the same snapshot.
+ * - `limit` is the quarterly volume the quota allows, a non-negative safe integer.
+ * - `billedCount` and `pendingCount` are the billed and the not yet billed volume of the quarter. With a
+ *   positive `baselineCount` they count only service dates after `baselineAsOf`; with `baselineCount` 0
+ *   or absent they count the whole quarter, even when the snapshot still names a `baselineAsOf`. Neither
+ *   includes the evaluated lines.
+ * - `baselineCount` (default 0) is a volume the host could not count itself, up to and including
+ *   `baselineAsOf`, an ISO date within `quarter`; a positive `baselineCount` requires it.
+ *
+ * `used` is `baselineCount + billedCount + pendingCount`. The fact in state `known-absent` states that no
+ * quota applies to the line. Every other unreadable snapshot (a missing fact, a missing, negative or
+ * non-integer count, an unknown member, an out-of-quarter `baselineAsOf`) leaves the rule
+ * `PRACTITIONER_QUOTA_UNAVAILABLE`, never allowed.
+ */
+export type BillingPractitionerQuotaSnapshot = {
+  readonly quarter: string
+  readonly practitioner: string
+  readonly site: string
+  readonly limit: number
+  readonly billedCount: number
+  readonly pendingCount: number
+  readonly baselineCount?: number
+  readonly baselineAsOf?: string
 }
 
 export interface BillingRule {
@@ -609,6 +654,9 @@ export const BILLING_REASON_CODES = [
   'MINIMUM_EVIDENCE_NOT_MET',
   'MINIMUM_EVIDENCE_INDETERMINATE',
   'CONTRACT_CODE_NOT_PERMITTED',
+  'PRACTITIONER_QUOTA_EXCEEDED',
+  'PRACTITIONER_QUOTA_UNAVAILABLE',
+  'PRACTITIONER_QUOTA_CAPACITY',
 ] as const
 
 export type BillingReasonCode = (typeof BILLING_REASON_CODES)[number]
@@ -661,7 +709,10 @@ export interface BillingResult {
   axisReasons: readonly BillingReason[]
   /**
    * Advisories that never change the outcome. `CATALOG_PARTIAL` is present on an `accepted` or
-   * `rejected` result when the admitted catalog or rule-set edition is partial; absent otherwise.
+   * `rejected` result when the admitted catalog or rule-set edition is partial. `PRACTITIONER_QUOTA_CAPACITY`
+   * follows, once per `practitioner-volume-quota` rule and quota it decided, whatever the outcome: its
+   * details name `quarter`, `practitioner`, `site`, `limit`, `used`, `remaining` (`max(0, limit - used)`)
+   * and `candidateQuantity`. Absent when there is none.
    */
   advisories?: readonly BillingReason[]
   evaluatedRuleIds: readonly string[]

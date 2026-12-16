@@ -138,6 +138,14 @@ _Avoid_: Schein diagnoses as line facts, merged line diagnoses
 A coded predicate member with `match: 'prefix'`: it admits every documented code that starts with its code, the category itself included, such as `M54` for the ICD-10-GM category M54.-.
 _Avoid_: Wildcard code, `M54.-` as a literal code
 
+**Practitioner volume quota (seat quota)**:
+The rule class `practitioner-volume-quota`: a cap on one practitioner role's volume of a code group in one calendar quarter at one site, counted across patients, such as the examinations a statutory seat (Kassensitz or Teilsitz) may bill. The host states the counted volume as a quota snapshot; Core compares `used` plus the evaluated lines with `limit` and reports `remaining`.
+_Avoid_: Patient-scoped cap, Arztfall, Budget (a money amount)
+
+**Quota snapshot**:
+The fact a `practitioner-volume-quota` rule reads: `quarter`, `practitioner`, `site`, `limit`, `billedCount`, `pendingCount` and an optional `baselineCount` with its in-quarter cutoff `baselineAsOf`. `used` is `baselineCount + billedCount + pendingCount`; a snapshot Core cannot read in full is `PRACTITIONER_QUOTA_UNAVAILABLE`, never zero.
+_Avoid_: Counter, live count
+
 **Behandlungstag**:
 The counting window `day`/`patient-per-practice`: the lines of one patient at sites of one KV-Arztpraxis on one calendar day, across Accounts, whatever the number of sessions and the insurer (EBM I 3.8.5). The day is the line's `ChargeItem.occurrence`; for in-vitro diagnostics the writer records the specimen-collection date there. Not `day`/`patient`, which counts across practices.
 _Avoid_: Session, Encounter day
