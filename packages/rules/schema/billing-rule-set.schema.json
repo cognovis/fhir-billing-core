@@ -46,7 +46,8 @@
         "unique-evidence-source-facts": { "description": "The sources of a minimum-evidence-count rule name different facts." },
         "effective-period-order": { "description": "A rule's effectiveStart does not follow its effectiveEnd." },
         "bounded-multiplier-order": { "description": "A bounded-multiplier minimum does not exceed its maximum, and its standardThreshold lies within the bounds." },
-        "patient-attribute-bounds-order": { "description": "A patient-attribute-constraint predicate minimum does not exceed its maximum." }
+        "patient-attribute-bounds-order": { "description": "A patient-attribute-constraint predicate minimum does not exceed its maximum." },
+        "enrollment-fact-declaration": { "description": "An enrollment-required rule's enrollment fact, when the rule set declares it, is declared with valueAs enrollment; its organization fact differs from the enrollment fact and, when declared, is declared with valueAs code or system|code and without perBilledCode." }
       }
     },
     "libraryPayload": {
@@ -94,7 +95,7 @@
             "quantity-limit", "value-limit", "mutual-exclusion", "companion-required", "bounded-multiplier", "accompanying-information-required",
             "patient-attribute-constraint", "contract-participation", "contract-code-list", "setting-constraint", "prior-authorization-required",
             "procedure-finding-requirement", "diagnosis-requirement", "provider-eligibility", "quota-degression", "minimum-evidence-count",
-            "practitioner-volume-quota"
+            "practitioner-volume-quota", "enrollment-required"
           ]
         },
         "mustUnderstand": { "description": "Whether an evaluator that does not know the class must refuse the rule set (true) or may skip the rule (false).", "type": "boolean" },
@@ -112,7 +113,7 @@
             "quantity-limit", "value-limit", "mutual-exclusion", "companion-required", "bounded-multiplier", "accompanying-information-required",
             "patient-attribute-constraint", "contract-participation", "contract-code-list", "setting-constraint", "prior-authorization-required",
             "procedure-finding-requirement", "diagnosis-requirement", "provider-eligibility", "quota-degression", "minimum-evidence-count",
-            "practitioner-volume-quota"
+            "practitioner-volume-quota", "enrollment-required"
           ] } } },
           "then": { "properties": { "requiredFacts": { "$ref": "#/$defs/uniqueStrings" } } }
         },
@@ -139,7 +140,14 @@
         { "if": { "required": ["class"], "properties": { "class": { "const": "provider-eligibility" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/provider-eligibility" } } } },
         { "if": { "required": ["class"], "properties": { "class": { "const": "quota-degression" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/quota-degression" } } } },
         { "if": { "required": ["class"], "properties": { "class": { "const": "minimum-evidence-count" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/minimum-evidence-count" } } } },
-        { "if": { "required": ["class"], "properties": { "class": { "const": "practitioner-volume-quota" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/practitioner-volume-quota" } } } }
+        { "if": { "required": ["class"], "properties": { "class": { "const": "practitioner-volume-quota" } } }, "then": { "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/practitioner-volume-quota" } } } },
+        {
+          "if": { "required": ["class"], "properties": { "class": { "const": "enrollment-required" } } },
+          "then": {
+            "description": "An enrollment rule is must-understand: an evaluator that skipped it would allow without an enrollment.",
+            "properties": { "parameters": { "$ref": "#/$defs/ruleClassParameters/enrollment-required" }, "mustUnderstand": { "const": true } }
+          }
+        }
       ]
     },
     "ruleClassParameters": {
@@ -512,6 +520,35 @@
           "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
         },
         "examples": [{ "selector": { "codes": ["A100", "A101"] }, "quota": { "fact": "practitioner.quarterly-volume" } }]
+      },
+      "enrollment-required": {
+        "description": "Require the patient's active enrollment, stated as EpisodeOfCare entries, in one of the configured programmes, optionally at the billing practice or site.",
+        "type": "object",
+        "required": ["selector", "enrollment"],
+        "additionalProperties": false,
+        "properties": {
+          "selector": { "$ref": "#/$defs/selector" },
+          "enrollment": {
+            "description": "Where the enrollment is read and what it must name. The fact is read on the line, else on the case: a list of EpisodeOfCare entries (status, programs, managingOrganization). The rule allows a line when one entry has status active, names one of programs and, with organization, names the billing practice or site. A missing or unreadable fact needs review, never allows.",
+            "type": "object",
+            "required": ["fact", "programs"],
+            "additionalProperties": false,
+            "properties": {
+              "fact": { "description": "The fact that carries the EpisodeOfCare entries, declared from episode-of-care with valueAs enrollment.", "$ref": "#/$defs/nonEmptyString" },
+              "programs": { "description": "The programme or contract codes, any one of which an active entry must name.", "$ref": "#/$defs/uniqueStrings" },
+              "organization": {
+                "description": "Optional: the fact, read on the line, else on the case, that states the billing practice or site as one string or a list; an active entry's managingOrganization must name one of them.",
+                "type": "object",
+                "required": ["fact"],
+                "additionalProperties": false,
+                "properties": { "fact": { "$ref": "#/$defs/nonEmptyString" } }
+              }
+            }
+          },
+          "exceptWhen": { "$ref": "#/$defs/exceptWhen" },
+          "modifierExceptions": { "$ref": "#/$defs/modifierExceptions" }
+        },
+        "examples": [{ "selector": { "codes": ["A100"] }, "enrollment": { "fact": "patient.care-enrollment", "programs": ["synthetic-care"], "organization": { "fact": "practice.identifiers" } } }]
       }
     },
     "selector": {
@@ -660,9 +697,9 @@
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)*$",
           "not": { "enum": ["patient.age", "patient.gender", "encounter.class", "diagnoses", "provider.qualifications", "account.diagnoses"] }
         },
-        "from": { "description": "The resource the path starts from.", "enum": ["patient", "coverage", "account", "encounter", "performer", "performer-role", "charge-item"] },
+        "from": { "description": "The resource the path starts from; episode-of-care is every EpisodeOfCare of the Account's patient whose period covers the service date.", "enum": ["patient", "coverage", "account", "encounter", "performer", "performer-role", "charge-item", "episode-of-care"] },
         "path": { "$ref": "#/$defs/factSourcePath" },
-        "valueAs": { "description": "How the found value becomes the fact's value.", "enum": ["code", "system|code", "boolean-present", "group-member"] },
+        "valueAs": { "description": "How the found value becomes the fact's value.", "enum": ["code", "system|code", "boolean-present", "group-member", "enrollment"] },
         "groupPath": { "description": "With valueAs group-member only: the path of the group coding, ending in coding('<system>').", "$ref": "#/$defs/codingPath" },
         "perBilledCode": {
           "description": "Read a boolean per billed code from codings of the path's last coding('<system>') step; never with valueAs.",
@@ -685,6 +722,19 @@
             "not": { "required": ["absent"] }
           },
           "else": { "not": { "required": ["groupPath"] } }
+        },
+        {
+          "description": "episode-of-care is read only with valueAs enrollment: one entry per episode with its status, the programme codes the path reaches from type or an extension, and its managing organization.",
+          "if": { "anyOf": [{ "required": ["from"], "properties": { "from": { "const": "episode-of-care" } } }, { "required": ["valueAs"], "properties": { "valueAs": { "const": "enrollment" } } }] },
+          "then": {
+            "required": ["valueAs"],
+            "properties": {
+              "from": { "const": "episode-of-care" },
+              "valueAs": { "const": "enrollment" },
+              "path": { "allOf": [{ "$ref": "#/$defs/codingPath" }, { "pattern": "^(?:type\\.coding\\('[^']+'\\)$|extension\\('[^']+'\\)\\.)" }] }
+            },
+            "not": { "required": ["absent"] }
+          }
         }
       ]
     },

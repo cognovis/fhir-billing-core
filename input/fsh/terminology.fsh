@@ -30,6 +30,7 @@ Description: "Jurisdiction-neutral algorithms implemented by the Core reference 
 * #quota-degression "Quota Degression"
 * #minimum-evidence-count "Minimum evidence count"
 * #contract-code-list "Contract code list"
+* #enrollment-required "Enrollment required" "Requires the patient's active enrollment, stated by the host as EpisodeOfCare entries, in one of the configured programmes, optionally at the billing practice or site, and never allows when the enrollment cannot be read."
 * #practitioner-volume-quota "Practitioner volume quota" "Compares a practitioner role's quarterly volume of a code group, counted across patients by the host, plus the evaluated lines against the quota's limit, and reports the remaining capacity."
 
 CodeSystem: BillingOutcomeCS
@@ -74,6 +75,7 @@ Description: "Hierarchical coarse and axis-level reasons emitted by the referenc
 * #RULE_REJECTED #QUOTA_DEGRESSION_APPLICABLE "Quota degression applicable"
 * #RULE_REJECTED #MINIMUM_EVIDENCE_NOT_MET "Minimum evidence not met"
 * #RULE_REJECTED #CONTRACT_CODE_NOT_PERMITTED "Contract code not permitted"
+* #RULE_REJECTED #ENROLLMENT_REQUIRED "Enrollment required" "No EpisodeOfCare entry of the patient is active in one of the rule's programmes at the billing practice or site the rule names."
 * #RULE_REJECTED #PRACTITIONER_QUOTA_EXCEEDED "Practitioner quota exceeded" "The practitioner role's used quarterly volume plus the evaluated lines exceeds the quota's limit."
 * #NEEDS_REVIEW "Needs review"
 * #NEEDS_REVIEW #ADMISSION_INCOMPLETE "Admission incomplete"
@@ -100,6 +102,7 @@ Description: "Hierarchical coarse and axis-level reasons emitted by the referenc
 * #NEEDS_REVIEW #PATIENT_ATTRIBUTE_UNIT_UNAVAILABLE "Patient attribute unit unavailable"
 * #NEEDS_REVIEW #ACCOMPANYING_INFORMATION_INDETERMINATE "Accompanying information indeterminate"
 * #NEEDS_REVIEW #MINIMUM_EVIDENCE_INDETERMINATE "Minimum evidence indeterminate"
+* #NEEDS_REVIEW #ENROLLMENT_INDETERMINATE "Enrollment indeterminate" "The patient's EpisodeOfCare entries, or the billing practice or site they are compared with, were not supplied or cannot be read in full, so the enrollment is never assumed."
 * #NEEDS_REVIEW #PRACTITIONER_QUOTA_UNAVAILABLE "Practitioner quota unavailable" "The quarterly volume snapshot of a line is missing, malformed or contradicts another line's snapshot of the same quota, so the quota is never assumed to allow."
 
 ValueSet: BillingOutcomeVS

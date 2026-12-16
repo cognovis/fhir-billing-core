@@ -72,8 +72,8 @@ export function renderRuleClassReference(schema) {
   const lines = [
     'Each generic rule class reads the parameters below; the JSON Schema checks them per `class`. A',
     'class Billing Core does not know takes any `parameters` object. Every class except',
-    '`contract-code-list` also accepts the shared optional parameters, `practitioner-volume-quota` all but',
-    '`countingScope`:',
+    '`contract-code-list` also accepts the shared optional parameters, `practitioner-volume-quota` and',
+    '`enrollment-required` all but `countingScope`:',
     '',
     '| Parameter | Meaning |',
     '| --- | --- |',

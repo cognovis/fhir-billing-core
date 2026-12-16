@@ -25,6 +25,7 @@ export const BILLING_RULE_LINT_CODES = [
   'OVERLAY_RULE_DOMINATED',
   'STANDARD_THRESHOLD_COLLISION',
   'CODED_PREDICATE_CONTRADICTION',
+  'ENROLLMENT_FACT_UNDECLARED',
 ] as const
 
 export type BillingRuleLintCode = (typeof BILLING_RULE_LINT_CODES)[number]
@@ -49,6 +50,7 @@ const SEVERITY: Readonly<Record<BillingRuleLintCode, BillingRuleLintSeverity>> =
   OVERLAY_RULE_DOMINATED: 'warning',
   STANDARD_THRESHOLD_COLLISION: 'error',
   CODED_PREDICATE_CONTRADICTION: 'error',
+  ENROLLMENT_FACT_UNDECLARED: 'warning',
 }
 
 /**
@@ -144,6 +146,7 @@ export function lintBillingRuleComposition(input: BillingRuleCompositionInput): 
   lintPairs(rules, report)
   lintCodedPredicates(rules, report)
   lintDominance(rules, report)
+  lintEnrollmentFacts(rules, report)
   const sorted = findings.sort((left, right) => compareText(left.code, right.code) || compareRefLists(left.rules, right.rules) || compareText(canonicalizeJson(left.details), canonicalizeJson(right.details)))
   return { ok: !sorted.some((finding) => finding.severity === 'error'), findings: sorted }
 }
@@ -270,6 +273,18 @@ function lintCodeLists(rules: readonly LayerRule[], report: Report): void {
     if (!periodsOverlap(left.rule, right.rule) || sharedCodes(selectorOf(left.rule, 'selector')!, selectorOf(right.rule, 'selector')!).length === 0) return
     if (sharedCodes(selectorOf(left.rule, 'permitted')!, selectorOf(right.rule, 'permitted')!).length === 0) report('CONTRACT_CODE_LIST_BINDING_INVALID', [left, right], { problem: 'empty-intersection' })
   })
+}
+
+/**
+ * An `enrollment-required` rule whose enrollment fact its rule set does not declare: a host reads only
+ * declared facts from FHIR, so the rule could only ever need review. The decoder already refuses a fact
+ * declared in another form than `valueAs: 'enrollment'`.
+ */
+function lintEnrollmentFacts(rules: readonly LayerRule[], report: Report): void {
+  for (const entry of rules.filter((item) => item.rule.class === 'enrollment-required')) {
+    const fact = (entry.rule.parameters.enrollment as { fact: string }).fact
+    if (!(entry.ruleSet.factSources ?? []).some((declaration) => declaration.fact === fact)) report('ENROLLMENT_FACT_UNDECLARED', [entry], { fact })
+  }
 }
 
 /** A mutual exclusion that selects one of its own excluded codes: a line of that code always excludes itself. */

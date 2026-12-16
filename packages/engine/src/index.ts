@@ -936,6 +936,8 @@ function evaluateClass(rule: BillingRule, input: BillingCase, lines: readonly Bi
     }
     case 'practitioner-volume-quota':
       return evaluatePractitionerQuota(rule, input, lines)
+    case 'enrollment-required':
+      return evaluateEnrollment(rule, input, lines)
     case 'minimum-evidence-count': {
       const minimum = parameters.minimum as number
       const sources = parameters.sources as readonly MinimumEvidenceSource[]
@@ -1066,6 +1068,98 @@ function evaluatePractitionerQuota(rule: BillingRule, input: BillingCase, lines:
     if (used + candidateQuantity > limit) output.push(...quota.lines.map((line) => ({ reason: reason('PRACTITIONER_QUOTA_EXCEEDED', rule, line, details), effect: rule.effect })))
   }
   return [...output, ...advisories]
+}
+
+const ENROLLMENT_MEMBERS: ReadonlySet<string> = new Set(['status', 'programs', 'managingOrganization'])
+/** The verdict of an entry left open only by the rule's unreadable organization fact; no entry member name. */
+const ORGANIZATION_UNREADABLE = Symbol('organization-unreadable')
+
+/** A list of unique non-empty strings, possibly empty; `undefined` for anything else. */
+function stringSet(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  // Array.from visits holes, which every would skip.
+  const items = Array.from(value as unknown[])
+  return items.every((item) => typeof item === 'string' && item !== '') && new Set(items).size === items.length ? (items as string[]) : undefined
+}
+
+/** The fact a line reads: its own value when it states one, else the case fact. */
+function lineOrCaseFact(input: BillingCase, line: BillingLine, name: string): FactResolution {
+  return line.facts !== undefined && Object.hasOwn(line.facts, name) ? resolveFactValue(line.facts[name]) : resolveFact(input, name)
+}
+
+/**
+ * The verdict of one EpisodeOfCare entry under the entry-verdict rule of {@link evaluateCodedPredicate}:
+ * `true` when it enrolls, `false` when a readable member rules it out, else the member that leaves it
+ * open (`entry` for an entry that is no object, {@link ORGANIZATION_UNREADABLE} for the rule's organization fact). `organizations` is `undefined` when the rule names no
+ * organization, `null` when its organization fact cannot be read.
+ */
+function enrollmentVerdict(entry: unknown, programs: readonly string[], organizations: readonly string[] | null | undefined): boolean | string | typeof ORGANIZATION_UNREADABLE {
+  if (!isRecord(entry)) return 'entry'
+  let open: string | typeof ORGANIZATION_UNREADABLE | undefined
+  const status = typeof entry.status === 'string' && entry.status !== '' ? entry.status : undefined
+  if (status === undefined) open ??= 'status'
+  else if (status !== 'active') return false
+  const named = stringSet(entry.programs)
+  if (named === undefined) open ??= 'programs'
+  else if (!named.some((program) => programs.includes(program))) return false
+  if (organizations !== undefined) {
+    const managing = Object.hasOwn(entry, 'managingOrganization') ? stringSet(entry.managingOrganization) : undefined
+    // An episode that names no managing organization can name no billing practice either.
+    if (managing !== undefined && managing.length === 0) return false
+    if (managing === undefined) open ??= 'managingOrganization'
+    else if (organizations === null) open ??= ORGANIZATION_UNREADABLE
+    else if (!managing.some((organization) => organizations.includes(organization))) return false
+  }
+  // A member Core does not know could narrow the enrollment, so the entry stays open.
+  open ??= Object.keys(entry).sort().find((member) => !ENROLLMENT_MEMBERS.has(member))
+  return open ?? true
+}
+
+/**
+ * An `enrollment-required` rule (cognovis/fhir-billing-core#60). Each line reads the enrollment fact and
+ * the organization fact on its own facts, else on the case. A line is allowed when one entry is `active`,
+ * names one of the rule's programmes and, when the rule names an organization, names one of the billing
+ * practice's or site's identifiers as its managing organization. An empty list, or the state
+ * `known-absent`, enrolls nothing and blocks with `ENROLLMENT_REQUIRED`. A missing, `not-supplied` or
+ * `source-unavailable` fact, a value that is no list, or no enrolling entry beside one Core cannot read
+ * in full is `ENROLLMENT_INDETERMINATE`, never allowed; `details.field` names the open member.
+ */
+function evaluateEnrollment(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[]): RuleFinding[] {
+  const enrollment = rule.parameters.enrollment as { fact: string; programs: readonly string[]; organization?: { fact: string } }
+  const output: RuleFinding[] = []
+  for (const line of lines) {
+    const fact = lineOrCaseFact(input, line, enrollment.fact)
+    if (!fact.available || (fact.value !== undefined && !Array.isArray(fact.value))) {
+      const details = { fact: enrollment.fact, ...(fact.available ? { field: 'enrollments' } : {}), ...(fact.cause !== undefined ? { cause: fact.cause } : {}) }
+      output.push(reviewFinding('ENROLLMENT_INDETERMINATE', rule, details, line))
+      continue
+    }
+    let organizations: readonly string[] | null | undefined
+    if (enrollment.organization !== undefined) {
+      const stated = lineOrCaseFact(input, line, enrollment.organization.fact)
+      organizations = stated.available ? (typeof stated.value === 'string' && stated.value !== '' ? [stated.value] : stringSet(stated.value) ?? null) : null
+      if (organizations !== null && organizations.length === 0) organizations = null
+    }
+    let enrolled = false
+    let open: string | typeof ORGANIZATION_UNREADABLE | undefined
+    // Array.from visits holes, so a hole is an unreadable entry rather than a skipped one.
+    for (const entry of Array.from((fact.value ?? []) as unknown[])) {
+      const verdict = enrollmentVerdict(entry, enrollment.programs, organizations)
+      if (verdict === true) {
+        enrolled = true
+        break
+      }
+      if (verdict !== false) open ??= verdict
+    }
+    if (enrolled) continue
+    if (open !== undefined) {
+      const field = open === ORGANIZATION_UNREADABLE ? { fact: enrollment.organization!.fact } : { fact: enrollment.fact, field: open }
+      output.push(reviewFinding('ENROLLMENT_INDETERMINATE', rule, field, line))
+      continue
+    }
+    output.push({ reason: reason('ENROLLMENT_REQUIRED', rule, line, { fact: enrollment.fact, programs: JSON.stringify(enrollment.programs) }), effect: rule.effect })
+  }
+  return output
 }
 
 /**

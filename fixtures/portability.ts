@@ -49,6 +49,7 @@ export const mixedClassRuleSet: BillingRuleSet = {
     { id: 'mixed-15-minimum-evidence', class: 'minimum-evidence-count', mustUnderstand: true, effect: 'reject', priority: 15, parameters: { selector, minimum: 3, sources: [{ fact: 'evidence-alpha', credit: 1 }, { fact: 'evidence-beta', credit: 1, maximumCredit: 1 }] } },
     { id: 'mixed-16-contract-code-list', class: 'contract-code-list', mustUnderstand: true, effect: 'reject', priority: 16, parameters: { selector, permitted: { codes: ['SYN-1'] } } },
     { id: 'mixed-17-practitioner-volume-quota', class: 'practitioner-volume-quota', mustUnderstand: true, effect: 'reject', priority: 17, parameters: { selector, quota: { fact: 'practitioner-quota' } } },
+    { id: 'mixed-18-enrollment-required', class: 'enrollment-required', mustUnderstand: true, effect: 'reject', priority: 18, parameters: { selector, enrollment: { fact: 'care-enrollment', programs: ['synthetic-care'], organization: { fact: 'billing-site' } } } },
   ],
 }
 
@@ -69,6 +70,8 @@ export const mixedClassCase = (id: string, facts: BillingCase['facts'] = {}): Bi
     'evidence-alpha': 2,
     'evidence-beta': 1,
     'practitioner-quota': { quarter: '2026-Q3', practitioner: 'synthetic-role', site: 'synthetic-site', limit: 10, billedCount: 3, pendingCount: 1 },
+    'care-enrollment': [{ status: 'active', programs: ['synthetic-care'], managingOrganization: ['synthetic-site'] }],
+    'billing-site': 'synthetic-site',
     ...facts,
   },
 })

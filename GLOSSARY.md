@@ -146,6 +146,10 @@ _Avoid_: Patient-scoped cap, Arztfall, Budget (a money amount)
 The fact a `practitioner-volume-quota` rule reads: `quarter`, `practitioner`, `site`, `limit`, `billedCount`, `pendingCount` and an optional `baselineCount` with its in-quarter cutoff `baselineAsOf`. `used` is `baselineCount + billedCount + pendingCount`; a snapshot Core cannot read in full is `PRACTITIONER_QUOTA_UNAVAILABLE`, never zero.
 _Avoid_: Counter, live count
 
+**Enrollment (EpisodeOfCare enrollment)**:
+The patient's participation in a care programme or contract, such as a GP-centred care contract (HZV), held as an EpisodeOfCare. The rule class `enrollment-required` reads it as `BillingEnrollment` entries (`status`, `programs`, `managingOrganization`) from a fact declared with `from: 'episode-of-care'` and `valueAs: 'enrollment'`: only an `active` entry that names one of the rule's programmes, and the billing practice or site when the rule names one, enrolls. An enrollment fact Core cannot read is `ENROLLMENT_INDETERMINATE`, never an enrollment.
+_Avoid_: Contract participation (`BillingCase.contracts`, the case's own contract), free-text enrollment flag
+
 **Behandlungstag**:
 The counting window `day`/`patient-per-practice`: the lines of one patient at sites of one KV-Arztpraxis on one calendar day, across Accounts, whatever the number of sessions and the insurer (EBM I 3.8.5). The day is the line's `ChargeItem.occurrence`; for in-vitro diagnostics the writer records the specimen-collection date there. Not `day`/`patient`, which counts across practices.
 _Avoid_: Session, Encounter day

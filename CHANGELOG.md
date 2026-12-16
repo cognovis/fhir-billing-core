@@ -2,6 +2,40 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.49.0] - 2026-12-16
+
+### Added
+
+- The rule class `enrollment-required` allows its codes only while the patient
+  has an `active` EpisodeOfCare entry that names one of `enrollment.programs`
+  and, with `enrollment.organization`, the billing practice or site as its
+  managing organization. It reads `enrollment.fact` and the organization fact
+  on the line, else on the case. No such entry, an empty list or
+  `known-absent` blocks with `ENROLLMENT_REQUIRED`. A missing, `not-supplied`
+  or `source-unavailable` fact, a non-list value, an unreadable or unknown
+  entry member with no enrolling entry beside it, or an unreadable organization
+  fact is `ENROLLMENT_INDETERMINATE`, never allowed, whatever `requiredFacts`
+  says (cognovis/fhir-billing-core#60).
+- The fact-source origin `episode-of-care` with `valueAs: 'enrollment'`: one
+  `BillingEnrollment` entry (`status`, `programs`, `managingOrganization`) per
+  EpisodeOfCare of the Account's patient whose period covers the service date.
+  Its path is `type.coding('<system>')`, or starts at an `extension('<url>')`
+  and ends in `coding('<system>')`; it refuses `absent`, and either member requires the
+  other (cognovis/fhir-billing-core#60).
+- The composition linter warns with `ENROLLMENT_FACT_UNDECLARED` when an
+  enrollment rule reads a fact its rule set does not declare
+  (cognovis/fhir-billing-core#60).
+
+### Changed
+
+- The rule-set JSON Schema gains `$defs/ruleClassParameters/enrollment-required`,
+  which refuses `countingScope` and requires `mustUnderstand: true`. The decoder
+  refuses an enrollment fact declared in another form than `valueAs:
+  'enrollment'`, and an organization fact declared in a form that yields no
+  strings (`boolean-present`, `group-member`, `enrollment` or
+  `perBilledCode`). An evaluator before 0.49.0 refuses the class as an
+  unsupported must-understand rule and fails closed.
+
 ## [0.48.0] - 2026-12-16
 
 ### Added

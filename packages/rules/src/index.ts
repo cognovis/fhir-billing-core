@@ -99,6 +99,7 @@ export const BILLING_RULE_CLASS_DEFINITIONS: Readonly<Record<GenericRuleClass, R
   'quota-degression': { requiredParameters: ['selector', 'threshold', 'adjustment'], description: 'Apply a stated volume adjustment above a stated quantity threshold, and flag either parameter when the source leaves it unstated.' },
   'minimum-evidence-count': { requiredParameters: ['selector', 'minimum', 'sources'], description: 'Require a minimum total from named numeric evidence sources with individually bounded contributions.' },
   'practitioner-volume-quota': { requiredParameters: ['selector', 'quota'], description: "Compare a practitioner role's quarterly volume of a code group, counted across patients, plus the evaluated lines against the quota's limit, and report the remaining capacity." },
+  'enrollment-required': { requiredParameters: ['selector', 'enrollment'], description: "Require the patient's active enrollment, stated as EpisodeOfCare entries, in one of the configured programmes, optionally at the billing practice or site." },
 }
 
 export const BILLING_INTERPRETABLE_UNITS = {
@@ -356,6 +357,7 @@ const STRICT_CLASS_PARAMETERS: Partial<Record<GenericRuleClass, readonly string[
   'minimum-evidence-count': ['selector', 'minimum', 'sources'],
   'contract-code-list': ['selector', 'permitted'],
   'practitioner-volume-quota': ['selector', 'quota'],
+  'enrollment-required': ['selector', 'enrollment'],
 }
 
 function assertRuleParameters(rule: BillingRule): void {
@@ -470,6 +472,22 @@ function assertRuleParameters(rule: BillingRule): void {
     assertNonEmptyString(parameters.quota.fact, `Rule ${rule.id} quota fact`)
     // The quota counts across patients from its snapshot, so a counting window of the case cannot apply.
     if (parameters.countingScope !== undefined) throw new BillingInputError(`Rule ${rule.id} countingScope is not allowed: a practitioner volume quota counts from its snapshot.`)
+  } else if (rule.class === 'enrollment-required') {
+    const label = `Rule ${rule.id} enrollment`
+    if (!isRecord(parameters.enrollment)) throw new BillingInputError(`${label} must be an object.`)
+    const enrollment = parameters.enrollment
+    assertOnlyKeys(enrollment, ['fact', 'programs', 'organization'], label)
+    assertNonEmptyString(enrollment.fact, `${label} fact`)
+    assertStringList(enrollment.programs, `${label} programs`)
+    if (enrollment.organization !== undefined) {
+      if (!isRecord(enrollment.organization)) throw new BillingInputError(`${label} organization must be an object.`)
+      assertOnlyKeys(enrollment.organization, ['fact'], `${label} organization`)
+      assertNonEmptyString(enrollment.organization.fact, `${label} organization fact`)
+      if (enrollment.organization.fact === enrollment.fact) throw new BillingInputError(`${label} organization fact must differ from the enrollment fact.`)
+    }
+    // An enrollment is the patient's, not a counting window's, and an evaluator that skipped the rule would allow.
+    if (parameters.countingScope !== undefined) throw new BillingInputError(`Rule ${rule.id} countingScope is not allowed: an enrollment is read from the patient's EpisodeOfCare entries.`)
+    if (rule.mustUnderstand !== true) throw new BillingInputError(`Rule ${rule.id} is an enrollment rule and must set mustUnderstand: an evaluator that skipped it would allow without an enrollment.`)
   }
   // Last, so a named migration refusal such as the removed top-level fact keeps its own message.
   const permitted = STRICT_CLASS_PARAMETERS[rule.class as GenericRuleClass]
@@ -638,7 +656,7 @@ export function parseBillingFactSourcePath(path: string): readonly BillingFactSo
 
 /** A declared fact name: dot-separated words; never a native fact name nor a `system|code` Observation fact. */
 const DECLARED_FACT_NAME = /^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*$/
-const FACT_SOURCE_VALUE_SHAPES: readonly string[] = ['code', 'system|code', 'boolean-present', 'group-member']
+const FACT_SOURCE_VALUE_SHAPES: readonly string[] = ['code', 'system|code', 'boolean-present', 'group-member', 'enrollment']
 
 function assertFactSources(value: unknown): asserts value is readonly BillingFactSourceDeclaration[] {
   if (!Array.isArray(value) || value.length === 0) throw new BillingInputError('Rule-set factSources must be a non-empty array; omit it when the rule set declares none.')
@@ -673,6 +691,36 @@ function assertFactSources(value: unknown): asserts value is readonly BillingFac
       if (groupSteps[groupSteps.length - 1]!.kind !== 'coding') throw new BillingInputError(`${label} groupPath must end in coding('<system>').`)
     } else if (groupPath !== undefined) {
       throw new BillingInputError(`${label} groupPath is allowed only with valueAs group-member.`)
+    }
+    if ((from === 'episode-of-care') !== (valueAs === 'enrollment')) throw new BillingInputError(`${label} from episode-of-care is read only with valueAs enrollment, and valueAs enrollment only from episode-of-care.`)
+    if (valueAs === 'enrollment') {
+      // The entries come from a search of the patient's episodes, so an episode without programme codes is an entry, never an absent fact.
+      if (absent !== undefined) throw new BillingInputError(`${label} valueAs enrollment cannot combine with absent; a failed search stays source-unavailable.`)
+      const first = steps[0]!
+      if (!(first.kind === 'extension' || (first.kind === 'element' && first.name === 'type'))) throw new BillingInputError(`${label} valueAs enrollment requires a path starting at type or extension('<url>') of the EpisodeOfCare.`)
+      // EpisodeOfCare.type is a CodeableConcept, so a step between it and the coding filter reaches nothing.
+      if (first.kind === 'element' && steps.length !== 2) throw new BillingInputError(`${label} valueAs enrollment reads type only as type.coding('<system>').`)
+      if (steps[steps.length - 1]!.kind !== 'coding') throw new BillingInputError(`${label} valueAs enrollment requires a path ending in coding('<system>').`)
+    }
+  }
+}
+
+/**
+ * An `enrollment-required` rule reads entries only a `valueAs: 'enrollment'` declaration yields: a fact the
+ * rule set declares in any other form would never enroll, so the rule set is refused. A fact it does not
+ * declare is the host's; the composition linter reports it.
+ */
+function assertEnrollmentFacts(input: BillingRuleSet): void {
+  const declared = new Map((input.factSources ?? []).map((declaration) => [declaration.fact, declaration]))
+  for (const rule of input.rules) {
+    if (rule.class !== 'enrollment-required') continue
+    const enrollment = rule.parameters.enrollment as { fact: string; organization?: { fact: string } }
+    const source = declared.get(enrollment.fact)
+    if (source !== undefined && source.valueAs !== 'enrollment') throw new BillingInputError(`Rule ${rule.id} enrollment fact ${enrollment.fact} must be declared from episode-of-care with valueAs enrollment.`)
+    const organization = enrollment.organization === undefined ? undefined : declared.get(enrollment.organization.fact)
+    // The organization fact must yield identifiers: a boolean, pairing or entry form never matches a managing organization.
+    if (organization !== undefined && (organization.perBilledCode !== undefined || !(organization.valueAs === undefined || organization.valueAs === 'code' || organization.valueAs === 'system|code'))) {
+      throw new BillingInputError(`Rule ${rule.id} enrollment organization fact ${enrollment.organization!.fact} must be declared with valueAs code or system|code and without perBilledCode.`)
     }
   }
 }
@@ -761,6 +809,7 @@ export function defineBillingRuleSet(input: BillingRuleSet): BillingRuleSet {
       throw new BillingInputError(`Rule ${rule.id} is a contract code list; its validity is the contract rule set's effective period, not effectiveStart or effectiveEnd.`)
     }
   }
+  assertEnrollmentFacts(input)
   // Deep-frozen rules (a decoded carrier's) cannot change: they are taken as they are, not copied again.
   if (input.rules.every(isDeepFrozen)) {
     const copy: Record<string, unknown> = {}
