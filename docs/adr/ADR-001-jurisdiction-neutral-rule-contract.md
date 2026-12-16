@@ -301,6 +301,21 @@ never zero volume, because an unread count would allow billing over the quota.
 Payload schema 2 and rule semantic major 4 stay: an older evaluator refuses the
 must-understand class and fails closed.
 
+cognovis/fhir-billing-core#60 adds `enrollment-required` and the fact-source
+origin `episode-of-care`. A code a care contract reserves for its enrolled
+patients at the enrolling practice needs the patient's enrollment, which FHIR
+holds as an EpisodeOfCare, not as a Coverage or a case contract. Several
+episodes can stand side by side, so separate status, programme and organization
+facts would let one episode's status pass another's programme; the
+declaration's `valueAs: 'enrollment'` therefore yields one correlated entry per
+episode, and the rule set ships the programme code system in its path, so Core
+names no contract canonical. The host selects the episodes whose period covers
+the service date, as it selects the quarter of a quota snapshot, because Core
+reads no line dates. An enrollment Core cannot read is
+`ENROLLMENT_INDETERMINATE`, never an allow, and the class is must-understand,
+so an older evaluator refuses it rather than skipping it. Payload schema 2 and
+rule semantic major 4 stay.
+
 cognovis/fhir-billing-core#53 reads a site-scoped rule's gates per line. A
 tooth's evidence or exception is a line fact, so reading `requiredFacts` and
 `exceptWhen` once on the case facts let one tooth's exception exempt another

@@ -43,6 +43,7 @@ export const CLASS_PARAMETERS: Readonly<Record<string, JsonObject>> = {
   'quota-degression': { selector: { codes: ['A100'] }, threshold: { stated: true, quantity: 10 }, adjustment: { stated: true, factor: '0.75' } },
   'minimum-evidence-count': { selector: { codes: ['A100'] }, minimum: 2, sources: [{ fact: 'evidence.visits', credit: 1 }] },
   'practitioner-volume-quota': { selector: { codes: ['A100'] }, quota: { fact: 'practitioner.quarterly-volume' } },
+  'enrollment-required': { selector: { codes: ['A100'] }, enrollment: { fact: 'patient.care-enrollment', programs: ['synthetic-care'] } },
 }
 
 export function rule(ruleClass: string, parameters: Json, extra: JsonObject = {}): JsonObject {
@@ -70,6 +71,7 @@ function withFactSource(declaration: Json): JsonObject {
 }
 
 const FACT_SOURCE = { fact: 'coverage.programme', from: 'coverage', path: "extension('https://example.invalid/programme').valueCoding.coding('https://example.invalid/programmes')" }
+const ENROLLMENT_SOURCE = { fact: 'patient.care-enrollment', from: 'episode-of-care', path: "type.coding('https://example.invalid/care-programmes')", valueAs: 'enrollment' }
 const PROVENANCE = {
   sources: [{ kind: 'fee-schedule', citation: 'Synthetic fee schedule, section 1', uri: 'https://example.invalid/schedule', codes: ['A100'] }],
   evidenceLevel: { system: 'https://example.invalid/evidence', code: 'high', display: 'High', version: '1' },
@@ -382,7 +384,35 @@ export const RULE_SET_FIXTURES: readonly RuleSetFixture[] = [
   reject('practitioner volume quota with a static limit', withParameters('practitioner-volume-quota', { quota: { fact: 'f', limit: 3 } })),
   reject('practitioner volume quota with a counting scope', withParameters('practitioner-volume-quota', { countingScope: { window: 'quarter', subject: 'patient' } })),
 
+  // enrollment-required (cognovis/fhir-billing-core#60)
+  accept('enrollment rule at the billing practice', withParameters('enrollment-required', { enrollment: { fact: 'patient.care-enrollment', programs: ['synthetic-care', 'other-care'], organization: { fact: 'practice.identifiers' } } })),
+  accept('enrollment rule reading its declared fact', ruleSet([rule('enrollment-required', CLASS_PARAMETERS['enrollment-required']!)], { factSources: [ENROLLMENT_SOURCE] })),
+  reject('enrollment rule without enrollment', withParameters('enrollment-required', {}, ['enrollment'])),
+  reject('enrollment rule without programs', withParameters('enrollment-required', { enrollment: { fact: 'patient.care-enrollment' } })),
+  reject('enrollment rule with empty programs', withParameters('enrollment-required', { enrollment: { fact: 'patient.care-enrollment', programs: [] } })),
+  reject('enrollment rule with duplicate programs', withParameters('enrollment-required', { enrollment: { fact: 'patient.care-enrollment', programs: ['a', 'a'] } })),
+  reject('enrollment rule with an empty fact', withParameters('enrollment-required', { enrollment: { fact: '', programs: ['a'] } })),
+  reject('enrollment rule with an unknown member', withParameters('enrollment-required', { enrollment: { fact: 'f', programs: ['a'], status: ['active'] } })),
+  reject('enrollment rule with an organization string', withParameters('enrollment-required', { enrollment: { fact: 'f', programs: ['a'], organization: 'practice.identifiers' } })),
+  reject('enrollment rule with an unknown organization member', withParameters('enrollment-required', { enrollment: { fact: 'f', programs: ['a'], organization: { fact: 'o', system: 's' } } })),
+  reject('enrollment rule with a counting scope', withParameters('enrollment-required', { countingScope: { window: 'quarter', subject: 'patient' } })),
+  reject('enrollment rule that may be skipped', ruleSet([rule('enrollment-required', CLASS_PARAMETERS['enrollment-required']!, { mustUnderstand: false })])),
+  decoderOnly('enrollment rule reading a fact declared as a code', 'enrollment-fact-declaration', ruleSet([rule('enrollment-required', CLASS_PARAMETERS['enrollment-required']!)], { factSources: [{ ...FACT_SOURCE, fact: 'patient.care-enrollment' }] })),
+  decoderOnly('enrollment rule whose organization is the enrollment fact', 'enrollment-fact-declaration', withParameters('enrollment-required', { enrollment: { fact: 'f', programs: ['a'], organization: { fact: 'f' } } })),
+  decoderOnly('enrollment rule whose organization is declared as a boolean', 'enrollment-fact-declaration', ruleSet([rule('enrollment-required', { selector: { codes: ['A100'] }, enrollment: { fact: 'f', programs: ['a'], organization: { fact: 'billing.site' } } })], { factSources: [{ fact: 'billing.site', from: 'charge-item', path: "extension('https://example.invalid/site')", valueAs: 'boolean-present' }] })),
+  decoderOnly('enrollment rule whose organization is an enrollment fact', 'enrollment-fact-declaration', ruleSet([rule('enrollment-required', { selector: { codes: ['A100'] }, enrollment: { fact: 'f', programs: ['a'], organization: { fact: 'patient.care-enrollment' } } })], { factSources: [ENROLLMENT_SOURCE] })),
+
   // Fact-source declarations
+  accept('fact source of EpisodeOfCare enrollments from an extension', withFactSource({ ...ENROLLMENT_SOURCE, path: "extension('https://example.invalid/care').valueCodeableConcept.coding('https://example.invalid/care-programmes')" })),
+  reject('EpisodeOfCare fact source without valueAs', withFactSource({ fact: 'patient.care-enrollment', from: 'episode-of-care', path: "type.coding('https://example.invalid/care-programmes')" })),
+  reject('EpisodeOfCare fact source as codes', withFactSource({ ...ENROLLMENT_SOURCE, valueAs: 'code' })),
+  reject('enrollment fact source from the coverage', withFactSource({ ...ENROLLMENT_SOURCE, from: 'coverage' })),
+  reject('enrollment fact source with absent', withFactSource({ ...ENROLLMENT_SOURCE, absent: 'known-absent' })),
+  reject('enrollment fact source on a path without coding', withFactSource({ ...ENROLLMENT_SOURCE, path: 'type.text' })),
+  reject('enrollment fact source on a path from another element', withFactSource({ ...ENROLLMENT_SOURCE, path: "diagnosis.role.coding('https://example.invalid/care-programmes')" })),
+  reject('enrollment fact source on a path below the type coding', withFactSource({ ...ENROLLMENT_SOURCE, path: "type.valueCodeableConcept.coding('https://example.invalid/care-programmes')" })),
+  reject('enrollment fact source on a path from a type-like element', withFactSource({ ...ENROLLMENT_SOURCE, path: "typeCode.coding('https://example.invalid/care-programmes')" })),
+  reject('enrollment fact source per billed code', withFactSource({ fact: 'patient.care-enrollment', from: 'episode-of-care', path: ENROLLMENT_SOURCE.path, perBilledCode: {} })),
   accept('fact source', withFactSource(FACT_SOURCE)),
   accept('fact source of known absence', withFactSource({ fact: 'patient.flag', from: 'patient', path: 'extension(\'https://example.invalid/flag\')', valueAs: 'boolean-present', absent: 'known-absent' })),
   accept('fact source per billed code', withFactSource({ fact: 'encounter.covered', from: 'encounter', path: "type.coding('https://example.invalid/types')", perBilledCode: { system: SYNTHETIC_SYSTEM } })),

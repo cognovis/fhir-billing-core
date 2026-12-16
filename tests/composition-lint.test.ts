@@ -208,3 +208,19 @@ describe('composition linter', () => {
     assert.equal(forward.findings.length, 3)
   })
 })
+
+describe('composition linter on enrollment rules (cognovis/fhir-billing-core#60)', () => {
+  const SOURCE = { fact: 'patient.care-enrollment', from: 'episode-of-care', path: "type.coding('https://example.invalid/care-programmes')", valueAs: 'enrollment' }
+  const enrollment = (path = SOURCE.path) => ruleSet('base', [rule('er', 'enrollment-required', { selector: sel('A'), enrollment: { fact: SOURCE.fact, programs: ['synthetic-care'] } })], { factSources: [{ ...SOURCE, path }] })
+
+  it('passes an enrollment rule reading its declared EpisodeOfCare fact', () => {
+    assert.deepEqual(lintBillingRuleSet(enrollment()), { ok: true, findings: [] })
+  })
+
+  it('refuses an EpisodeOfCare path outside type and extensions, and warns on an undeclared enrollment fact', () => {
+    const invalid = lintBillingRuleSet(enrollment("period.coding('https://example.invalid/care-programmes')"))
+    assert.deepEqual([invalid.ok, codes(invalid.findings)], [false, ['RULE_SET_INVALID']])
+    const undeclared = lintBillingRuleSet(ruleSet('base', [rule('er', 'enrollment-required', { selector: sel('A'), enrollment: { fact: 'host.enrollment', programs: ['synthetic-care'] } })]))
+    assert.deepEqual(undeclared, { ok: true, findings: [{ code: 'ENROLLMENT_FACT_UNDECLARED', severity: 'warning', rules: [{ layer: 0, ruleSet: 'base', rule: 'er' }], details: { fact: 'host.enrollment' } }] })
+  })
+})

@@ -11,7 +11,7 @@ export {
   type R4Resource,
 } from './generated.js'
 
-export const BILLING_CORE_VERSION = '0.48.0' as const
+export const BILLING_CORE_VERSION = '0.49.0' as const
 export const BILLING_RULE_SEMANTIC_MAJOR = 4 as const
 export const BILLING_RULE_PAYLOAD_SCHEMA_VERSION = 2 as const
 export const BILLING_ARTIFACT_KIND_SYSTEM = 'https://fhir.cognovis.de/billing-core/sid/artifact-kind' as const
@@ -182,6 +182,7 @@ export type GenericRuleClass =
   | 'quota-degression'
   | 'minimum-evidence-count'
   | 'practitioner-volume-quota'
+  | 'enrollment-required'
 
 export type BillingRuleEffect = 'reject' | 'needs-review'
 
@@ -353,6 +354,48 @@ export type BillingPractitionerQuotaSnapshot = {
   readonly baselineAsOf?: string
 }
 
+/**
+ * The parameters of an `enrollment-required` rule (cognovis/fhir-billing-core#60): the selector names the
+ * codes that need an enrollment, `enrollment.fact` the fact that carries the patient's
+ * {@link BillingEnrollment} entries, `enrollment.programs` the programme or contract codes any one of
+ * which an active entry must name, and the optional `enrollment.organization.fact` the fact that states
+ * the billing practice or site, which the entry's managing organization must name. A type alias, so a
+ * value of it fits `BillingRule.parameters`.
+ */
+export type BillingEnrollmentRequiredParameters = {
+  readonly selector: { readonly system?: string; readonly codes: readonly string[] }
+  readonly enrollment: {
+    readonly fact: string
+    readonly programs: readonly string[]
+    readonly organization?: { readonly fact: string }
+  }
+}
+
+/**
+ * One EpisodeOfCare of the patient, as the host states it for an `enrollment-required` rule
+ * (cognovis/fhir-billing-core#60). A fact-source declaration with `from: 'episode-of-care'` and
+ * `valueAs: 'enrollment'` yields a list of these, one per EpisodeOfCare of the Account's patient whose
+ * `period` covers the line's service date; a host that cannot place an episode's period on that date
+ * leaves the whole fact `source-unavailable`. A complete search that finds none states the empty list.
+ *
+ * - `status` is the `EpisodeOfCare.status` code; only `active` enrolls.
+ * - `programs` are the codes the declaration's path reaches on that episode (such as a care-contract
+ *   code), unique and non-empty; an empty list names no programme.
+ * - `managingOrganization` are the strings that identify `EpisodeOfCare.managingOrganization` (such as
+ *   each Organization `identifier` as `system|value`), in the same form as the rule's organization fact.
+ *   An empty list states that the episode names none; the member is absent when the host could not
+ *   resolve it.
+ *
+ * An entry with another member, or a member Core cannot read, is unreadable: it never enrolls, and it
+ * makes the rule `ENROLLMENT_INDETERMINATE` when no other entry enrolls and its readable members do not
+ * already rule it out.
+ */
+export type BillingEnrollment = {
+  readonly status: string
+  readonly programs: readonly string[]
+  readonly managingOrganization?: readonly string[]
+}
+
 export interface BillingRule {
   id: string
   class: GenericRuleClass | (string & {})
@@ -413,9 +456,10 @@ export type BillingNativeFactName = (typeof BILLING_NATIVE_FACT_NAMES)[number]
  * PractitionerRole actor), the PractitionerRole actor itself (`performer-role`) and the line's own
  * ChargeItem (`charge-item`, cognovis/fhir-billing-core#53). A `charge-item` fact is a line fact, such
  * as the site in `ChargeItem.bodysite` that `countingScope.site` names; the rule set ships its code
- * system, so Core names none.
+ * system, so Core names none. `episode-of-care` (cognovis/fhir-billing-core#60) starts from every
+ * EpisodeOfCare of the Account's patient and is read only with `valueAs: 'enrollment'`.
  */
-export const BILLING_FACT_SOURCE_ORIGINS = ['patient', 'coverage', 'account', 'encounter', 'performer', 'performer-role', 'charge-item'] as const
+export const BILLING_FACT_SOURCE_ORIGINS = ['patient', 'coverage', 'account', 'encounter', 'performer', 'performer-role', 'charge-item', 'episode-of-care'] as const
 
 export type BillingFactSourceOrigin = (typeof BILLING_FACT_SOURCE_ORIGINS)[number]
 
@@ -438,6 +482,15 @@ export type BillingFactSourceOrigin = (typeof BILLING_FACT_SOURCE_ORIGINS)[numbe
  * `source-unavailable`), whose `<system>|<code>` is the group; `path` must reach at least one, one entry
  * per distinct code. The form refuses `absent` and `perBilledCode`.
  *
+ * `valueAs: 'enrollment'` (cognovis/fhir-billing-core#60) is the only form of `from: 'episode-of-care'`
+ * and is allowed on no other origin. It yields a list of {@link BillingEnrollment} entries, one per
+ * EpisodeOfCare of the Account's patient whose `period` covers the line's service date: the episode's
+ * `status`, as `programs` the codes `path` reaches on it, and its `managingOrganization`. `path` is
+ * `type.coding('<system>')`, or starts at an `extension('<url>')` of the EpisodeOfCare and ends in
+ * `coding('<system>')`; the form
+ * refuses `absent`, `groupPath` and `perBilledCode`. A search that fails, or an episode whose period
+ * cannot be placed on the service date, leaves the fact `source-unavailable`; it is never `known-absent`.
+ *
  * A PractitionerRole performer is that one role (0.26.0). A Practitioner performer, valid on the
  * service date, resolves to its PractitionerRoles at the Account's owner (cognovis/fhir-billing-core#134):
  * `Account.owner` must be a literal relative `Organization/<id>`, else the fact is `source-unavailable`
@@ -457,7 +510,7 @@ export interface BillingFactSourceDeclaration {
   readonly fact: string
   readonly from: BillingFactSourceOrigin
   readonly path: string
-  readonly valueAs?: 'code' | 'system|code' | 'boolean-present' | 'group-member'
+  readonly valueAs?: 'code' | 'system|code' | 'boolean-present' | 'group-member' | 'enrollment'
   /** The path to the group coding of a `valueAs: 'group-member'` declaration; present exactly then. */
   readonly groupPath?: string
   readonly perBilledCode?: { readonly system?: string }
@@ -657,6 +710,8 @@ export const BILLING_REASON_CODES = [
   'PRACTITIONER_QUOTA_EXCEEDED',
   'PRACTITIONER_QUOTA_UNAVAILABLE',
   'PRACTITIONER_QUOTA_CAPACITY',
+  'ENROLLMENT_REQUIRED',
+  'ENROLLMENT_INDETERMINATE',
 ] as const
 
 export type BillingReasonCode = (typeof BILLING_REASON_CODES)[number]
