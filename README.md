@@ -1276,6 +1276,60 @@ fact, when the rule set declares it, must be declared with `valueAs:
 must-understand rule. The composition linter warns with
 `ENROLLMENT_FACT_UNDECLARED` when the rule set does not declare the fact.
 
+`prior-authorization-required` can read its grant from an authorization held
+in a FHIR Contract (cognovis/fhir-billing-core#62). A rule set declares the
+fact with `from: 'authorization-contract'` and `valueAs:
+'authorization-grant'`. The declaration names the authoritative membership
+List by its `identifier` (`membershipList`), the `Contract.type` coding that
+marks the authorization instrument (`instrument`), a restricted `path` on the
+Contract ending in `coding('<system>')` that selects its scope codings, and a
+`scopeMapping`: in a named `edition`, each literal billed `code` of the billed
+`system` and the non-empty set of scope codes any one of which qualifies it.
+The rule-set digest covers every member, so a changed list, instrument, path
+or mapping is a different rule set:
+
+```json
+{
+  "fact": "authorization.grant",
+  "from": "authorization-contract",
+  "path": "scope.coding('https://example.invalid/authorization-scopes')",
+  "valueAs": "authorization-grant",
+  "membershipList": { "system": "https://example.invalid/sid/membership-list", "value": "example-members" },
+  "instrument": { "system": "https://example.invalid/contract-types", "code": "example-authorization" },
+  "scopeMapping": { "edition": "2026.1", "system": "https://example.invalid/fee-schedule", "codes": [{ "code": "A100", "scopes": ["S1", "S2"] }] }
+}
+```
+
+The fact is one boolean per line, which the host projects on the line's
+service date (`BillingAuthorizationScopeMapping` in the types package states
+the steps):
+
+| Step | Projection | Unavailable when |
+| --- | --- | --- |
+| Billed code | The line's coding is of `scopeMapping.system` and one of its `codes`. | The system differs or the code is unmapped: never a grant or a denial. |
+| Performer | The line's billing-responsible Practitioner on the service date. | It is missing or ambiguous. |
+| Service organisation and site | The line's Encounter `serviceProvider` and its location active on the service date. | Either is missing. |
+| Membership | The one List with `membershipList` as identifier, `current`, read completely. An entry for the performer marked `deleted` is a known removal and a complete List without the performer known non-membership; both are `false`. | No or several such Lists, a List not `current`, or an incomplete read. |
+| Evidence | The performer's Contracts whose `type` holds `instrument`, `status` is `executed`, `applies` covers the service date, subject is the performer, authority the service organisation and site, when named, the service site. | A candidate Contract or its scope codings cannot be read. |
+| Grant | `true` when one such Contract reaches a scope the mapping names for the billed code, else `false` once every Contract was read. | |
+
+The engine reads the fact from the line alone as a rule's grant fact
+(`CompiledRuleSet.authorizationGrants`): a line whose coding the mapping does
+not name reads it as `source-unavailable` whatever it states, a line that
+states none as `not-supplied` whatever the case facts say, and a value that is
+not one boolean, bare or in a `known` envelope, as `source-unavailable`. So one
+line's evidence never grants another and a stale projection never decides an
+unmapped service. `true` allows, `false` blocks with
+`PRIOR_AUTHORIZATION_REQUIRED` and an unavailable fact is
+`PRIOR_AUTHORIZATION_INDETERMINATE`. The declaration refuses `absent`,
+`perBilledCode` and `groupPath`, a mapping code `*`, a code mapped twice and an
+empty scope set; the three members are allowed on no other form. A
+`prior-authorization-required` rule whose grant fact is declared this way must
+set `grant.valueIn` to `[true]`, and no rule may read the fact anywhere else
+(`requiredFacts`, `exceptWhen`, `agreementOverride`, `scopeAxes`, an evidence
+source or another class fact). An evaluator before 0.50.0 refuses the
+unknown origin, so it fails closed.
+
 Payload-v2 digests use UTF-8 canonical JSON: object keys are sorted by JavaScript
 code-unit order, object properties with `undefined` values are omitted, array
 `undefined` values become `null`, array order is retained, and primitives use

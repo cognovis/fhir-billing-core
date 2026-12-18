@@ -1,6 +1,6 @@
 {
   "name": "@cognovis/fhir-billing-rules",
-  "version": "0.49.0",
+  "version": "0.50.0",
   "type": "module",
   "license": "Apache-2.0",
   "sideEffects": false,
@@ -29,11 +29,11 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@cognovis/fhir-billing-types": "0.49.0"
+    "@cognovis/fhir-billing-types": "0.50.0"
   },
   "publishConfig": {
     "registry": "https://npm.cognovis.de",
     "access": "public",
-    "tag": "fbc-60-billing-0_49_0"
+    "tag": "fbc-62-billing-0_50_0"
   }
 }

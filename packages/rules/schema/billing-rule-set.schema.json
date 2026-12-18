@@ -47,7 +47,9 @@
         "effective-period-order": { "description": "A rule's effectiveStart does not follow its effectiveEnd." },
         "bounded-multiplier-order": { "description": "A bounded-multiplier minimum does not exceed its maximum, and its standardThreshold lies within the bounds." },
         "patient-attribute-bounds-order": { "description": "A patient-attribute-constraint predicate minimum does not exceed its maximum." },
-        "enrollment-fact-declaration": { "description": "An enrollment-required rule's enrollment fact, when the rule set declares it, is declared with valueAs enrollment; its organization fact differs from the enrollment fact and, when declared, is declared with valueAs code or system|code and without perBilledCode." }
+        "enrollment-fact-declaration": { "description": "An enrollment-required rule's enrollment fact, when the rule set declares it, is declared with valueAs enrollment; its organization fact differs from the enrollment fact and, when declared, is declared with valueAs code or system|code and without perBilledCode." },
+        "unique-authorization-scope-codes": { "description": "The codes of an authorization-grant declaration's scopeMapping map each billed code once." },
+        "authorization-grant-fact-declaration": { "description": "A prior-authorization-required rule whose grant fact the rule set declares with valueAs authorization-grant sets grant valueIn to exactly [true], and no rule reads such a fact anywhere else (requiredFacts, exceptWhen, agreementOverride, scopeAxes, an evidence source or another class fact)." }
       }
     },
     "libraryPayload": {
@@ -697,9 +699,9 @@
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)*$",
           "not": { "enum": ["patient.age", "patient.gender", "encounter.class", "diagnoses", "provider.qualifications", "account.diagnoses"] }
         },
-        "from": { "description": "The resource the path starts from; episode-of-care is every EpisodeOfCare of the Account's patient whose period covers the service date.", "enum": ["patient", "coverage", "account", "encounter", "performer", "performer-role", "charge-item", "episode-of-care"] },
+        "from": { "description": "The resource the path starts from; episode-of-care is every EpisodeOfCare of the Account's patient whose period covers the service date; authorization-contract is every authorization Contract of the line's billing performer while a current member of the membership List.", "enum": ["patient", "coverage", "account", "encounter", "performer", "performer-role", "charge-item", "episode-of-care", "authorization-contract"] },
         "path": { "$ref": "#/$defs/factSourcePath" },
-        "valueAs": { "description": "How the found value becomes the fact's value.", "enum": ["code", "system|code", "boolean-present", "group-member", "enrollment"] },
+        "valueAs": { "description": "How the found value becomes the fact's value.", "enum": ["code", "system|code", "boolean-present", "group-member", "enrollment", "authorization-grant"] },
         "groupPath": { "description": "With valueAs group-member only: the path of the group coding, ending in coding('<system>').", "$ref": "#/$defs/codingPath" },
         "perBilledCode": {
           "description": "Read a boolean per billed code from codings of the path's last coding('<system>') step; never with valueAs.",
@@ -707,7 +709,44 @@
           "additionalProperties": false,
           "properties": { "system": { "$ref": "#/$defs/nonEmptyString" } }
         },
-        "absent": { "description": "A missing value means the fact is known to be absent.", "const": "known-absent" }
+        "absent": { "description": "A missing value means the fact is known to be absent.", "const": "known-absent" },
+        "membershipList": {
+          "description": "With valueAs authorization-grant only: the identifier of the authoritative membership List.",
+          "type": "object",
+          "required": ["system", "value"],
+          "additionalProperties": false,
+          "properties": { "system": { "$ref": "#/$defs/nonEmptyString" }, "value": { "$ref": "#/$defs/nonEmptyString" } }
+        },
+        "instrument": {
+          "description": "With valueAs authorization-grant only: the Contract.type coding that marks the authorization instrument.",
+          "type": "object",
+          "required": ["system", "code"],
+          "additionalProperties": false,
+          "properties": { "system": { "$ref": "#/$defs/nonEmptyString" }, "code": { "$ref": "#/$defs/nonEmptyString" } }
+        },
+        "scopeMapping": {
+          "description": "With valueAs authorization-grant only: in a named edition, each billed code of system and the scope codes, any one of which qualifies it. An unmapped code or another system is never granted or denied.",
+          "type": "object",
+          "required": ["edition", "system", "codes"],
+          "additionalProperties": false,
+          "properties": {
+            "edition": { "$ref": "#/$defs/nonEmptyString" },
+            "system": { "description": "The billed code system.", "$ref": "#/$defs/nonEmptyString" },
+            "codes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["code", "scopes"],
+                "additionalProperties": false,
+                "properties": {
+                  "code": { "description": "A literal billed code, never *.", "type": "string", "minLength": 1, "not": { "const": "*" } },
+                  "scopes": { "description": "The scope codes, of the system the path ends in, any one of which qualifies the code.", "$ref": "#/$defs/uniqueStrings" }
+                }
+              }
+            }
+          }
+        }
       },
       "allOf": [
         {
@@ -735,6 +774,20 @@
             },
             "not": { "required": ["absent"] }
           }
+        },
+        {
+          "description": "authorization-contract is read only with valueAs authorization-grant, which needs membershipList, instrument and scopeMapping and refuses absent and perBilledCode: one boolean per line, granted only through the scope mapping.",
+          "if": { "anyOf": [{ "required": ["from"], "properties": { "from": { "const": "authorization-contract" } } }, { "required": ["valueAs"], "properties": { "valueAs": { "const": "authorization-grant" } } }] },
+          "then": {
+            "required": ["valueAs", "membershipList", "instrument", "scopeMapping"],
+            "properties": {
+              "from": { "const": "authorization-contract" },
+              "valueAs": { "const": "authorization-grant" },
+              "path": { "$ref": "#/$defs/codingPath" }
+            },
+            "not": { "anyOf": [{ "required": ["absent"] }, { "required": ["perBilledCode"] }] }
+          },
+          "else": { "not": { "anyOf": [{ "required": ["membershipList"] }, { "required": ["instrument"] }, { "required": ["scopeMapping"] }] } }
         }
       ]
     },

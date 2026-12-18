@@ -11,7 +11,7 @@ export {
   type R4Resource,
 } from './generated.js'
 
-export const BILLING_CORE_VERSION = '0.49.0' as const
+export const BILLING_CORE_VERSION = '0.50.0' as const
 export const BILLING_RULE_SEMANTIC_MAJOR = 4 as const
 export const BILLING_RULE_PAYLOAD_SCHEMA_VERSION = 2 as const
 export const BILLING_ARTIFACT_KIND_SYSTEM = 'https://fhir.cognovis.de/billing-core/sid/artifact-kind' as const
@@ -458,8 +458,11 @@ export type BillingNativeFactName = (typeof BILLING_NATIVE_FACT_NAMES)[number]
  * as the site in `ChargeItem.bodysite` that `countingScope.site` names; the rule set ships its code
  * system, so Core names none. `episode-of-care` (cognovis/fhir-billing-core#60) starts from every
  * EpisodeOfCare of the Account's patient and is read only with `valueAs: 'enrollment'`.
+ * `authorization-contract` (cognovis/fhir-billing-core#62) starts from the authorization Contracts of
+ * the line's billing performer on a current membership List and is read only with
+ * `valueAs: 'authorization-grant'`.
  */
-export const BILLING_FACT_SOURCE_ORIGINS = ['patient', 'coverage', 'account', 'encounter', 'performer', 'performer-role', 'charge-item', 'episode-of-care'] as const
+export const BILLING_FACT_SOURCE_ORIGINS = ['patient', 'coverage', 'account', 'encounter', 'performer', 'performer-role', 'charge-item', 'episode-of-care', 'authorization-contract'] as const
 
 export type BillingFactSourceOrigin = (typeof BILLING_FACT_SOURCE_ORIGINS)[number]
 
@@ -491,6 +494,17 @@ export type BillingFactSourceOrigin = (typeof BILLING_FACT_SOURCE_ORIGINS)[numbe
  * refuses `absent`, `groupPath` and `perBilledCode`. A search that fails, or an episode whose period
  * cannot be placed on the service date, leaves the fact `source-unavailable`; it is never `known-absent`.
  *
+ * `valueAs: 'authorization-grant'` (cognovis/fhir-billing-core#62) is the only form of
+ * `from: 'authorization-contract'` and is allowed on no other origin. It yields one boolean per line:
+ * whether the line's billing performer holds an authorization that covers the line's service. It requires
+ * `membershipList` (the identifier of the authoritative membership List), `instrument` (the
+ * `Contract.type` coding that marks the authorization instrument) and `scopeMapping` (which scope codes
+ * qualify for which billed code), all covered by the rule-set digest, and refuses `absent`, `groupPath`
+ * and `perBilledCode`. `path` is a restricted path on the Contract ending in `coding('<system>')`; the
+ * codes it reaches are the Contract's scopes. The fact is a line fact: the engine reads it from the line
+ * alone and never from the case (see {@link CompiledRuleSet.authorizationGrants}). See
+ * {@link BillingAuthorizationScopeMapping} for the projection.
+ *
  * A PractitionerRole performer is that one role (0.26.0). A Practitioner performer, valid on the
  * service date, resolves to its PractitionerRoles at the Account's owner (cognovis/fhir-billing-core#134):
  * `Account.owner` must be a literal relative `Organization/<id>`, else the fact is `source-unavailable`
@@ -510,11 +524,63 @@ export interface BillingFactSourceDeclaration {
   readonly fact: string
   readonly from: BillingFactSourceOrigin
   readonly path: string
-  readonly valueAs?: 'code' | 'system|code' | 'boolean-present' | 'group-member' | 'enrollment'
+  readonly valueAs?: 'code' | 'system|code' | 'boolean-present' | 'group-member' | 'enrollment' | 'authorization-grant'
   /** The path to the group coding of a `valueAs: 'group-member'` declaration; present exactly then. */
   readonly groupPath?: string
   readonly perBilledCode?: { readonly system?: string }
   readonly absent?: 'known-absent'
+  /**
+   * The authoritative membership List of a `valueAs: 'authorization-grant'` declaration, by its
+   * `List.identifier`; present exactly then.
+   */
+  readonly membershipList?: BillingIdentifierRef
+  /**
+   * The `Contract.type` coding that marks the authorization instrument of a `valueAs: 'authorization-grant'`
+   * declaration; a Contract without it is never evidence. Present exactly then.
+   */
+  readonly instrument?: { readonly system: string; readonly code: string }
+  /** The billed codes and the scopes that qualify each of a `valueAs: 'authorization-grant'` declaration; present exactly then. */
+  readonly scopeMapping?: BillingAuthorizationScopeMapping
+}
+
+/** A FHIR `Identifier` by its `system` and `value`, both non-empty. */
+export type BillingIdentifierRef = { readonly system: string; readonly value: string }
+
+/**
+ * The scope mapping of a `valueAs: 'authorization-grant'` fact-source declaration
+ * (cognovis/fhir-billing-core#62), shipped in the rule set and covered by its digest. `edition` names the
+ * mapping's edition, so a changed mapping is a different edition and a different digest. `system` is the
+ * billed code system, and each entry of `codes` maps one billed `code` (unique, never `*`) to the non-empty
+ * set of scope codes, of the system the declaration's path ends in, any one of which qualifies it.
+ *
+ * A host projects the fact per line, on the line's service date, as follows:
+ *
+ * 1. The line's billed coding must be of `system` and one of `codes`; otherwise the fact is
+ *    `source-unavailable`. A missing mapping never yields a grant or a denial.
+ * 2. The billing performer is the line's billing-responsible Practitioner on the service date, selected
+ *    as for every performer fact; a missing or ambiguous one is `source-unavailable`.
+ * 3. The service organisation is the line's Encounter `serviceProvider`, and the applicable service site
+ *    its Encounter location active on the service date; either missing is `source-unavailable`.
+ * 4. The host reads the List whose `identifier` is `membershipList` completely. Not exactly one such
+ *    List, a List that is not `current`, or an incomplete read is `source-unavailable`. An entry for the
+ *    performer marked `deleted` is a known removal; a complete current List without an entry for the
+ *    performer is known non-membership. Both are `false`. A Contract the List names is evidence only
+ *    while the performer is a current member.
+ * 5. Of the performer's Contracts, only those whose `type` holds `instrument`, whose `status` is
+ *    `executed`, whose `applies` covers the service date, whose subject is the performer, whose authority
+ *    is the service organisation and whose site, when it names one, is the service site are evidence.
+ * 6. The fact is `true` when one such Contract reaches, through the declaration's path, a scope that the
+ *    mapping names for the billed code; `false` when every Contract was read and none does; and
+ *    `source-unavailable` when any candidate Contract or its scope codings cannot be read.
+ *
+ * The engine evaluates the fact as `prior-authorization-required` reads every grant: `true` with
+ * `grant.valueIn: [true]` allows, `false` blocks with `PRIOR_AUTHORIZATION_REQUIRED`, and an unavailable
+ * fact is `PRIOR_AUTHORIZATION_INDETERMINATE`.
+ */
+export type BillingAuthorizationScopeMapping = {
+  readonly edition: string
+  readonly system: string
+  readonly codes: readonly { readonly code: string; readonly scopes: readonly string[] }[]
 }
 
 export interface BillingRuleSet {
@@ -780,7 +846,18 @@ export interface CompiledRuleSet {
   rules: readonly BillingRule[]
   withheldReasons: readonly BillingReason[]
   ignoredRuleIds: readonly string[]
+  /**
+   * The facts the rule set declares with `valueAs: 'authorization-grant'` (cognovis/fhir-billing-core#62),
+   * each with the billed system and codes of its scope mapping. A line-scoped rule reads such a fact as its
+   * grant fact from the line alone (the decoder refuses it anywhere else): a line whose coding the mapping does not name reads it
+   * as `source-unavailable`, a line that states none as `not-supplied`, and a value that is not one
+   * boolean (bare or in a `known` envelope) as `source-unavailable`. Absent when the rule set declares none.
+   */
+  authorizationGrants?: readonly BillingAuthorizationGrantScope[]
 }
+
+/** An authorization-grant fact of a compiled rule set and the billed codes its scope mapping names. */
+export type BillingAuthorizationGrantScope = { readonly fact: string; readonly system: string; readonly codes: readonly string[] }
 
 /** Line format of a standalone conformance record; one canonical JSON record per line. */
 export const BILLING_CONFORMANCE_FORMAT = 'fhir-billing-conformance/1' as const

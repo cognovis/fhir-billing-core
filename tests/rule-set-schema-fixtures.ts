@@ -72,6 +72,21 @@ function withFactSource(declaration: Json): JsonObject {
 
 const FACT_SOURCE = { fact: 'coverage.programme', from: 'coverage', path: "extension('https://example.invalid/programme').valueCoding.coding('https://example.invalid/programmes')" }
 const ENROLLMENT_SOURCE = { fact: 'patient.care-enrollment', from: 'episode-of-care', path: "type.coding('https://example.invalid/care-programmes')", valueAs: 'enrollment' }
+const AUTHORIZATION_SOURCE = {
+  fact: 'authorization.grant',
+  from: 'authorization-contract',
+  path: "scope.coding('https://example.invalid/authorization-scopes')",
+  valueAs: 'authorization-grant',
+  membershipList: { system: 'https://example.invalid/membership-lists', value: 'synthetic-members' },
+  instrument: { system: 'https://example.invalid/contract-types', code: 'synthetic-authorization' },
+  scopeMapping: { edition: '2026.1', system: SYNTHETIC_SYSTEM, codes: [{ code: 'A100', scopes: ['S1', 'S2'] }, { code: 'A101', scopes: ['S2'] }] },
+}
+const AUTHORIZATION_RULE_PARAMETERS = { selector: { codes: ['A100'] }, authorization: 'synthetic-programme', grant: { fact: 'authorization.grant', valueIn: [true] } }
+const withAuthorizationSource = (change: JsonObject, remove: readonly string[] = []): JsonObject => {
+  const declaration: Record<string, Json> = { ...AUTHORIZATION_SOURCE, ...change }
+  for (const key of remove) delete declaration[key]
+  return withFactSource(declaration)
+}
 const PROVENANCE = {
   sources: [{ kind: 'fee-schedule', citation: 'Synthetic fee schedule, section 1', uri: 'https://example.invalid/schedule', codes: ['A100'] }],
   evidenceLevel: { system: 'https://example.invalid/evidence', code: 'high', display: 'High', version: '1' },
@@ -401,6 +416,47 @@ export const RULE_SET_FIXTURES: readonly RuleSetFixture[] = [
   decoderOnly('enrollment rule whose organization is the enrollment fact', 'enrollment-fact-declaration', withParameters('enrollment-required', { enrollment: { fact: 'f', programs: ['a'], organization: { fact: 'f' } } })),
   decoderOnly('enrollment rule whose organization is declared as a boolean', 'enrollment-fact-declaration', ruleSet([rule('enrollment-required', { selector: { codes: ['A100'] }, enrollment: { fact: 'f', programs: ['a'], organization: { fact: 'billing.site' } } })], { factSources: [{ fact: 'billing.site', from: 'charge-item', path: "extension('https://example.invalid/site')", valueAs: 'boolean-present' }] })),
   decoderOnly('enrollment rule whose organization is an enrollment fact', 'enrollment-fact-declaration', ruleSet([rule('enrollment-required', { selector: { codes: ['A100'] }, enrollment: { fact: 'f', programs: ['a'], organization: { fact: 'patient.care-enrollment' } } })], { factSources: [ENROLLMENT_SOURCE] })),
+
+  // authorization-contract fact source (cognovis/fhir-billing-core#62)
+  accept('authorization rule reading its declared grant', ruleSet([rule('prior-authorization-required', AUTHORIZATION_RULE_PARAMETERS)], { factSources: [AUTHORIZATION_SOURCE] })),
+  accept('authorization grant fact source from an extension', withAuthorizationSource({ path: "extension('https://example.invalid/scope').valueCodeableConcept.coding('https://example.invalid/authorization-scopes')" })),
+  reject('authorization-contract fact source without valueAs', withAuthorizationSource({}, ['valueAs'])),
+  reject('authorization-contract fact source as codes', withAuthorizationSource({ valueAs: 'code' })),
+  reject('authorization grant from the performer', withAuthorizationSource({ from: 'performer' })),
+  reject('authorization grant without membershipList', withAuthorizationSource({}, ['membershipList'])),
+  reject('authorization grant without instrument', withAuthorizationSource({}, ['instrument'])),
+  reject('authorization grant without scopeMapping', withAuthorizationSource({}, ['scopeMapping'])),
+  reject('authorization grant with absent', withAuthorizationSource({ absent: 'known-absent' })),
+  reject('authorization grant per billed code', withAuthorizationSource({ perBilledCode: { system: SYNTHETIC_SYSTEM } })),
+  reject('authorization grant with groupPath', withAuthorizationSource({ groupPath: "code.coding('https://example.invalid/groups')" })),
+  reject('authorization grant on a path without coding', withAuthorizationSource({ path: 'scope.text' })),
+  reject('authorization grant with a membershipList without value', withAuthorizationSource({ membershipList: { system: 'https://example.invalid/membership-lists' } })),
+  reject('authorization grant with an empty membershipList value', withAuthorizationSource({ membershipList: { system: 'https://example.invalid/membership-lists', value: '' } })),
+  reject('authorization grant with an unknown membershipList member', withAuthorizationSource({ membershipList: { system: 's', value: 'v', type: 't' } })),
+  reject('authorization grant with a membershipList string', withAuthorizationSource({ membershipList: 'synthetic-members' })),
+  reject('authorization grant with an instrument without code', withAuthorizationSource({ instrument: { system: 'https://example.invalid/contract-types' } })),
+  reject('authorization grant with an unknown instrument member', withAuthorizationSource({ instrument: { system: 's', code: 'c', display: 'd' } })),
+  reject('authorization grant with a scopeMapping without edition', withAuthorizationSource({ scopeMapping: { system: SYNTHETIC_SYSTEM, codes: [{ code: 'A100', scopes: ['S1'] }] } })),
+  reject('authorization grant with a scopeMapping without system', withAuthorizationSource({ scopeMapping: { edition: '1', codes: [{ code: 'A100', scopes: ['S1'] }] } })),
+  reject('authorization grant with no mapped codes', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: [] } })),
+  reject('authorization grant mapping every code', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: [{ code: '*', scopes: ['S1'] }] } })),
+  reject('authorization grant with a code without scopes', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: [{ code: 'A100', scopes: [] }] } })),
+  reject('authorization grant with duplicate scopes', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: [{ code: 'A100', scopes: ['S1', 'S1'] }] } })),
+  reject('authorization grant with an empty scope', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: [{ code: 'A100', scopes: [''] }] } })),
+  reject('authorization grant with an unknown mapping entry member', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: [{ code: 'A100', scopes: ['S1'], match: 'prefix' }] } })),
+  reject('authorization grant with an unknown scopeMapping member', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: [{ code: 'A100', scopes: ['S1'] }], fallback: true } })),
+  reject('authorization grant with a scopeMapping as a map', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: { A100: ['S1'] } } })),
+  reject('membershipList without authorization grant', withFactSource({ ...FACT_SOURCE, membershipList: AUTHORIZATION_SOURCE.membershipList })),
+  reject('scopeMapping without authorization grant', withFactSource({ ...FACT_SOURCE, scopeMapping: AUTHORIZATION_SOURCE.scopeMapping })),
+  decoderOnly('authorization grant mapping a code twice', 'unique-authorization-scope-codes', withAuthorizationSource({ scopeMapping: { edition: '1', system: SYNTHETIC_SYSTEM, codes: [{ code: 'A100', scopes: ['S1'] }, { code: 'A100', scopes: ['S2'] }] } })),
+  decoderOnly('authorization rule granting on false', 'authorization-grant-fact-declaration', ruleSet([rule('prior-authorization-required', { ...AUTHORIZATION_RULE_PARAMETERS, grant: { fact: 'authorization.grant', valueIn: [true, false] } })], { factSources: [AUTHORIZATION_SOURCE] })),
+  decoderOnly('multiplier overridden by an authorization grant', 'authorization-grant-fact-declaration', ruleSet([rule('bounded-multiplier', { ...CLASS_PARAMETERS['bounded-multiplier']!, standardThreshold: 2.3, aboveThresholdEffect: 'needs-review', agreementOverride: { fact: 'authorization.grant', valueIn: [true] } })], { factSources: [AUTHORIZATION_SOURCE] })),
+  decoderOnly('evidence counted from an authorization grant', 'authorization-grant-fact-declaration', ruleSet([rule('minimum-evidence-count', { ...CLASS_PARAMETERS['minimum-evidence-count']!, sources: [{ fact: 'authorization.grant', credit: 1 }] })], { factSources: [AUTHORIZATION_SOURCE] })),
+  decoderOnly('quota scoped on an authorization grant', 'authorization-grant-fact-declaration', ruleSet([rule('quota-degression', { ...CLASS_PARAMETERS['quota-degression']!, scopeAxes: { 'authorization.grant': [true] } })], { factSources: [AUTHORIZATION_SOURCE] })),
+  decoderOnly('attribute read from an authorization grant', 'authorization-grant-fact-declaration', ruleSet([rule('patient-attribute-constraint', { ...CLASS_PARAMETERS['patient-attribute-constraint']!, attribute: 'authorization.grant' })], { factSources: [AUTHORIZATION_SOURCE] })),
+  decoderOnly('rule gated on an authorization grant', 'authorization-grant-fact-declaration', ruleSet([rule('quantity-limit', CLASS_PARAMETERS['quantity-limit']!, { requiredFacts: ['authorization.grant'] })], { factSources: [AUTHORIZATION_SOURCE] })),
+  decoderOnly('rule exempted by an authorization grant', 'authorization-grant-fact-declaration', ruleSet([rule('quantity-limit', { ...CLASS_PARAMETERS['quantity-limit']!, exceptWhen: { fact: 'authorization.grant', valueIn: [true] } })], { factSources: [AUTHORIZATION_SOURCE] })),
+  decoderOnly('authorization rule granting on a string', 'authorization-grant-fact-declaration', ruleSet([rule('prior-authorization-required', { ...AUTHORIZATION_RULE_PARAMETERS, grant: { fact: 'authorization.grant', valueIn: ['granted'] } })], { factSources: [AUTHORIZATION_SOURCE] })),
 
   // Fact-source declarations
   accept('fact source of EpisodeOfCare enrollments from an extension', withFactSource({ ...ENROLLMENT_SOURCE, path: "extension('https://example.invalid/care').valueCodeableConcept.coding('https://example.invalid/care-programmes')" })),

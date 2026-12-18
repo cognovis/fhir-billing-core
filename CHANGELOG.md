@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.50.0] - 2026-12-18
+
+### Added
+
+- The fact-source origin `authorization-contract` with `valueAs:
+  'authorization-grant'` states, per line, whether the billing performer holds
+  an authorization recorded in a FHIR Contract that covers the line's service.
+  The declaration names the membership List by identifier (`membershipList`),
+  the `Contract.type` coding of the instrument (`instrument`), a restricted path
+  ending in `coding('<system>')` to the Contract's scope codings and a
+  `scopeMapping` (an `edition`, the billed `system` and each literal billed
+  `code` with its non-empty qualifying `scopes`), all covered by the rule-set
+  digest. `BillingAuthorizationScopeMapping` documents the host projection: the
+  billing performer on the service date, the service organisation and site from
+  the line's Encounter, a known removal from the membership List as `false` and
+  an incomplete membership read, an unmapped code or an unknown system as
+  `source-unavailable` (cognovis/fhir-billing-core#62).
+- `CompiledRuleSet.authorizationGrants` lists the rule set's authorization-grant
+  facts with the billed system and codes of their scope mappings. A line-scoped
+  rule reads such a fact as its grant fact from the line alone: a
+  line whose coding the mapping does not name reads it as `source-unavailable`
+  whatever it states, a line that states none as `not-supplied`, and a value
+  that is not one boolean as `source-unavailable`. It never takes a case value
+  (cognovis/fhir-billing-core#62).
+
+### Changed
+
+- The decoder and the rule-set JSON Schema refuse an authorization-grant
+  declaration with `absent`, `perBilledCode` or `groupPath`, without one of its
+  three members, with a mapping code `*` or an empty scope set, and the three
+  members on any other form. Only the decoder refuses a billed code mapped
+  twice, a `prior-authorization-required` rule whose grant fact is declared this
+  way with a `grant.valueIn` other than `[true]`, and any other read of such a
+  fact: in `requiredFacts`, `exceptWhen`, `agreementOverride`, `scopeAxes`, an
+  evidence source or another class fact. Existing rule sets keep their semantics and digests; an evaluator
+  before 0.50.0 refuses the unknown origin and fails closed.
+
 ## [0.49.0] - 2026-12-16
 
 ### Added
