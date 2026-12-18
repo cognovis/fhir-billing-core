@@ -150,6 +150,10 @@ _Avoid_: Counter, live count
 The patient's participation in a care programme or contract, such as a GP-centred care contract (HZV), held as an EpisodeOfCare. The rule class `enrollment-required` reads it as `BillingEnrollment` entries (`status`, `programs`, `managingOrganization`) from a fact declared with `from: 'episode-of-care'` and `valueAs: 'enrollment'`: only an `active` entry that names one of the rule's programmes, and the billing practice or site when the rule names one, enrolls. An enrollment fact Core cannot read is `ENROLLMENT_INDETERMINATE`, never an enrollment.
 _Avoid_: Contract participation (`BillingCase.contracts`, the case's own contract), free-text enrollment flag
 
+**Authorization grant (authorization-contract fact)**:
+Whether the line's billing performer holds an authorization, recorded in a FHIR Contract that a current membership List references, that covers the line's service at its organisation, site and date. A fact declared with `from: 'authorization-contract'` and `valueAs: 'authorization-grant'` names the List, the instrument coding and a scope mapping from billed codes to qualifying scopes; the host states one boolean per line, which `prior-authorization-required` reads from the line alone with `grant.valueIn: [true]`. An unmapped code or an incomplete membership read is unavailable, never a grant or a denial.
+_Avoid_: Role qualification as an authorization, list reference as a grant
+
 **Behandlungstag**:
 The counting window `day`/`patient-per-practice`: the lines of one patient at sites of one KV-Arztpraxis on one calendar day, across Accounts, whatever the number of sessions and the insurer (EBM I 3.8.5). The day is the line's `ChargeItem.occurrence`; for in-vitro diagnostics the writer records the specimen-collection date there. Not `day`/`patient`, which counts across practices.
 _Avoid_: Session, Encounter day

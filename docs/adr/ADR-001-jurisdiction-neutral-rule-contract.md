@@ -316,6 +316,22 @@ reads no line dates. An enrollment Core cannot read is
 so an older evaluator refuses it rather than skipping it. Payload schema 2 and
 rule semantic major 4 stay.
 
+cognovis/fhir-billing-core#62 adds the fact-source origin
+`authorization-contract` with `valueAs: 'authorization-grant'`. A service can
+require an authorization the billing practitioner holds for an organisation,
+site, date and scope, recorded in a Contract that a current membership List
+references. A qualification on the practitioner's role is not that evidence,
+and a list reference alone does not show that an authorization applies to the
+line. The declaration therefore names the membership List, the instrument
+coding and a scope mapping from billed codes to qualifying scopes, all in the
+rule set and covered by its digest, so Core names no programme, list or code
+system. The host performs every read and states one boolean per line; Core
+reads it from the line alone, because a case-wide value would let one line's
+evidence grant another. An unmapped code, an unknown system or an incomplete
+membership read is unavailable, never a grant or a denial, and a rule reading
+the fact must grant on `true` alone. Payload schema 2 and rule semantic major 4
+stay: an older evaluator refuses the unknown origin.
+
 cognovis/fhir-billing-core#53 reads a site-scoped rule's gates per line. A
 tooth's evidence or exception is a line fact, so reading `requiredFacts` and
 `exceptWhen` once on the case facts let one tooth's exception exempt another

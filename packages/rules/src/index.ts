@@ -656,7 +656,9 @@ export function parseBillingFactSourcePath(path: string): readonly BillingFactSo
 
 /** A declared fact name: dot-separated words; never a native fact name nor a `system|code` Observation fact. */
 const DECLARED_FACT_NAME = /^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*$/
-const FACT_SOURCE_VALUE_SHAPES: readonly string[] = ['code', 'system|code', 'boolean-present', 'group-member', 'enrollment']
+const FACT_SOURCE_VALUE_SHAPES: readonly string[] = ['code', 'system|code', 'boolean-present', 'group-member', 'enrollment', 'authorization-grant']
+/** The declaration members only a `valueAs: 'authorization-grant'` declaration carries, and it carries all of them. */
+const AUTHORIZATION_GRANT_MEMBERS = ['membershipList', 'instrument', 'scopeMapping'] as const
 
 function assertFactSources(value: unknown): asserts value is readonly BillingFactSourceDeclaration[] {
   if (!Array.isArray(value) || value.length === 0) throw new BillingInputError('Rule-set factSources must be a non-empty array; omit it when the rule set declares none.')
@@ -664,7 +666,7 @@ function assertFactSources(value: unknown): asserts value is readonly BillingFac
   for (const [index, declaration] of value.entries()) {
     const label = `Fact source ${index}`
     if (!isRecord(declaration)) throw new BillingInputError(`${label} must be an object.`)
-    assertOnlyKeys(declaration, ['fact', 'from', 'path', 'valueAs', 'groupPath', 'perBilledCode', 'absent'], label)
+    assertOnlyKeys(declaration, ['fact', 'from', 'path', 'valueAs', 'groupPath', 'perBilledCode', 'absent', ...AUTHORIZATION_GRANT_MEMBERS], label)
     const { fact, from, path, valueAs, groupPath, perBilledCode, absent } = declaration as Record<string, unknown>
     if (typeof fact !== 'string' || !DECLARED_FACT_NAME.test(fact)) throw new BillingInputError(`${label} fact must be a dot-separated name without "|".`)
     if ((BILLING_NATIVE_FACT_NAMES as readonly string[]).includes(fact)) throw new BillingInputError(`${label} cannot declare the native fact ${fact}.`)
@@ -702,6 +704,58 @@ function assertFactSources(value: unknown): asserts value is readonly BillingFac
       if (first.kind === 'element' && steps.length !== 2) throw new BillingInputError(`${label} valueAs enrollment reads type only as type.coding('<system>').`)
       if (steps[steps.length - 1]!.kind !== 'coding') throw new BillingInputError(`${label} valueAs enrollment requires a path ending in coding('<system>').`)
     }
+    if ((from === 'authorization-contract') !== (valueAs === 'authorization-grant')) throw new BillingInputError(`${label} from authorization-contract is read only with valueAs authorization-grant, and valueAs authorization-grant only from authorization-contract.`)
+    if (valueAs === 'authorization-grant') {
+      assertAuthorizationGrantDeclaration(declaration, steps, label)
+    } else {
+      const member = AUTHORIZATION_GRANT_MEMBERS.find((key) => Object.hasOwn(declaration, key))
+      if (member !== undefined) throw new BillingInputError(`${label} ${member} is allowed only with valueAs authorization-grant.`)
+    }
+  }
+}
+
+/**
+ * The members of a `valueAs: 'authorization-grant'` declaration (cognovis/fhir-billing-core#62). Every
+ * member decides which evidence grants which billed code, so each is required and exact: the
+ * membership List by identifier, the instrument coding, and a scope mapping whose billed codes are
+ * literal and unique and whose scope sets are non-empty. Nothing lets a grant bypass the mapping: the
+ * form refuses `absent` (a missing Contract is never known), and `perBilledCode` (which would grant on a
+ * reached code without the mapping).
+ */
+function assertAuthorizationGrantDeclaration(declaration: Record<string, unknown>, steps: readonly BillingFactSourcePathStep[], label: string): void {
+  const form = `${label} valueAs authorization-grant`
+  if (declaration.absent !== undefined) throw new BillingInputError(`${form} cannot combine with absent; unreadable evidence stays source-unavailable.`)
+  if (declaration.perBilledCode !== undefined) throw new BillingInputError(`${form} cannot combine with perBilledCode; a grant is read only through scopeMapping.`)
+  if (steps[steps.length - 1]!.kind !== 'coding') throw new BillingInputError(`${form} requires a path ending in coding('<system>') that selects the Contract's scope codings.`)
+  for (const member of AUTHORIZATION_GRANT_MEMBERS) {
+    if (!isRecord(declaration[member])) throw new BillingInputError(`${form} requires ${member} as an object.`)
+  }
+  const list = declaration.membershipList as Record<string, unknown>
+  assertOnlyKeys(list, ['system', 'value'], `${label} membershipList`)
+  assertNonEmptyString(list.system, `${label} membershipList system`)
+  assertNonEmptyString(list.value, `${label} membershipList value`)
+  const instrument = declaration.instrument as Record<string, unknown>
+  assertOnlyKeys(instrument, ['system', 'code'], `${label} instrument`)
+  assertNonEmptyString(instrument.system, `${label} instrument system`)
+  assertNonEmptyString(instrument.code, `${label} instrument code`)
+  const mapping = declaration.scopeMapping as Record<string, unknown>
+  const mappingLabel = `${label} scopeMapping`
+  assertOnlyKeys(mapping, ['edition', 'system', 'codes'], mappingLabel)
+  assertNonEmptyString(mapping.edition, `${mappingLabel} edition`)
+  assertNonEmptyString(mapping.system, `${mappingLabel} system`)
+  if (!Array.isArray(mapping.codes) || mapping.codes.length === 0) throw new BillingInputError(`${mappingLabel} codes must be a non-empty array.`)
+  const codes = new Set<string>()
+  // Array.from visits every position, so a hole in a sparse array is refused like any other non-object.
+  for (const [index, entry] of Array.from(mapping.codes as unknown[]).entries()) {
+    const entryLabel = `${mappingLabel} codes ${index}`
+    if (!isRecord(entry)) throw new BillingInputError(`${entryLabel} must be an object.`)
+    assertOnlyKeys(entry, ['code', 'scopes'], entryLabel)
+    assertNonEmptyString(entry.code, `${entryLabel} code`)
+    if (entry.code === '*') throw new BillingInputError(`${entryLabel} code must be a literal billed code; "*" would map every code.`)
+    if (codes.has(entry.code)) throw new BillingInputError(`${mappingLabel} maps ${entry.code} more than once.`)
+    codes.add(entry.code)
+    if (!Array.isArray(entry.scopes)) throw new BillingInputError(`${entryLabel} scopes must contain unique non-empty strings.`)
+    assertStringList(Array.from(entry.scopes as unknown[]), `${entryLabel} scopes`)
   }
 }
 
@@ -723,6 +777,55 @@ function assertEnrollmentFacts(input: BillingRuleSet): void {
       throw new BillingInputError(`Rule ${rule.id} enrollment organization fact ${enrollment.organization!.fact} must be declared with valueAs code or system|code and without perBilledCode.`)
     }
   }
+}
+
+/**
+ * The rules reading an authorization-grant fact (cognovis/fhir-billing-core#62). A
+ * `prior-authorization-required` rule whose grant fact is one must grant on `true` alone: that fact is
+ * `true` only for a mapped, covered line, so any other `valueIn` would allow a denied or ungranted line.
+ * No rule may read one anywhere else, in `requiredFacts`, `exceptWhen`, `agreementOverride`,
+ * `scopeAxes`, an evidence source or another class fact: such a read takes the case value or a grant
+ * established for other billed codes, which is no evidence for this rule's lines.
+ */
+function assertAuthorizationGrantFacts(input: BillingRuleSet): void {
+  const declared = new Map((input.factSources ?? []).map((declaration) => [declaration.fact, declaration]))
+  const isGrant = (fact: unknown) => typeof fact === 'string' && declared.get(fact)?.valueAs === 'authorization-grant'
+  for (const rule of input.rules) {
+    const grant = rule.class === 'prior-authorization-required' ? rule.parameters.grant as { fact: string; valueIn: readonly unknown[] } : undefined
+    const misplaced = ruleFactReferences(rule).find((reference) => (grant === undefined || reference.value !== grant) && isGrant(reference.fact))
+    if (misplaced !== undefined) {
+      throw new BillingInputError(`Rule ${rule.id} ${misplaced.label} names ${misplaced.fact}, an authorization grant; a grant is read only as a prior-authorization-required rule's grant fact.`)
+    }
+    if (grant === undefined || !isGrant(grant.fact)) continue
+    if (grant.valueIn.length !== 1 || grant.valueIn[0] !== true) throw new BillingInputError(`Rule ${rule.id} grant fact ${grant.fact} is an authorization grant and must set valueIn to [true].`)
+  }
+}
+
+/**
+ * Every fact a rule names: its `requiredFacts`, the keys of `scopeAxes`, the `attribute` and `setting`
+ * class facts and each string `fact` member anywhere in its parameters, with the object holding it.
+ * Each parameter object is visited once, so a cyclic graph ends.
+ */
+function ruleFactReferences(rule: BillingRule): { fact: string; label: string; value?: unknown }[] {
+  const references: { fact: string; label: string; value?: unknown }[] = []
+  for (const fact of Array.isArray(rule.requiredFacts) ? rule.requiredFacts : []) references.push({ fact, label: 'requiredFacts' })
+  const parameters = rule.parameters
+  if (isRecord(parameters.scopeAxes)) for (const fact of Object.keys(parameters.scopeAxes)) references.push({ fact, label: 'scopeAxes' })
+  for (const key of ['attribute', 'setting']) if (typeof parameters[key] === 'string') references.push({ fact: parameters[key] as string, label: key })
+  const seen = new Set<object>()
+  const walk = (value: unknown, label: string): void => {
+    if (typeof value === 'object' && value !== null) {
+      if (seen.has(value)) return
+      seen.add(value)
+    }
+    if (Array.isArray(value)) value.forEach((item, index) => walk(item, `${label}[${index}]`))
+    else if (isRecord(value)) {
+      if (typeof value.fact === 'string') references.push({ fact: value.fact, label: `${label} fact`, value })
+      for (const [key, member] of Object.entries(value)) walk(member, label ? `${label}.${key}` : key)
+    }
+  }
+  walk(parameters, '')
+  return references
 }
 
 /** A canonical a bound rule set names: an absolute URI without whitespace, optionally `|version`. */
@@ -810,6 +913,7 @@ export function defineBillingRuleSet(input: BillingRuleSet): BillingRuleSet {
     }
   }
   assertEnrollmentFacts(input)
+  assertAuthorizationGrantFacts(input)
   // Deep-frozen rules (a decoded carrier's) cannot change: they are taken as they are, not copied again.
   if (input.rules.every(isDeepFrozen)) {
     const copy: Record<string, unknown> = {}

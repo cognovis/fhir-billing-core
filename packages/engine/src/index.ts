@@ -27,6 +27,7 @@ import {
   type BillingRuleEffect,
   type BillingRuleSet,
   type CompiledRuleSet,
+  type BillingAuthorizationGrantScope,
   type FhirParameters,
   type OracleFixture,
 } from '@cognovis/fhir-billing-types'
@@ -141,12 +142,19 @@ export function compileRuleSet(ruleSet: BillingRuleSet, admission: AdmissionStat
   const ignoredRuleIds = defined.rules.filter((rule) => !isGenericRuleClass(rule.class) && !rule.mustUnderstand).map((rule) => rule.id)
   const withheldReasons = decision.status === 'needs-review' ? [...decision.reasons] : []
   if (admission.ruleSet.edition !== defined.id) withheldReasons.push({ code: 'EDITION_INCOMPATIBLE' })
+  // An authorization grant is decided per line from that line's own evidence (cognovis/fhir-billing-core#62).
+  const authorizationGrants = (defined.factSources ?? []).flatMap((declaration) =>
+    declaration.valueAs === 'authorization-grant' && declaration.scopeMapping !== undefined
+      ? [{ fact: declaration.fact, system: declaration.scopeMapping.system, codes: declaration.scopeMapping.codes.map((entry) => entry.code) }]
+      : [],
+  )
   return deepFreeze({
     id: defined.id,
     admission: structuredClone(admission),
     rules: sortRules(defined.rules).filter((rule) => isGenericRuleClass(rule.class)),
     withheldReasons,
     ignoredRuleIds,
+    ...(authorizationGrants.length > 0 ? { authorizationGrants } : {}),
   })
 }
 
@@ -496,7 +504,7 @@ function evaluateCodedPredicate(
   return lines.map((line) => ({ reason: reason(notSatisfied, rule, line, { fact: predicate.fact, polarity: predicate.polarity }, resolution()), effect: rule.effect }))
 }
 
-function evaluateRule(rule: BillingRule, input: BillingCase): RuleFinding[] {
+function evaluateRule(rule: BillingRule, input: BillingCase, grants: AuthorizationGrants): RuleFinding[] {
   const modifierExceptions = rule.parameters.modifierExceptions as readonly string[] | undefined
   const applicable = selectedLines(rule, input, modifierExceptions)
   if (applicable.length === 0) return []
@@ -509,7 +517,7 @@ function evaluateRule(rule: BillingRule, input: BillingCase): RuleFinding[] {
   if (site !== undefined) return evaluateSited(rule, input, lines, scoped, site)
   const lineScoped = lineScopedFact(rule)
   if (lineScoped !== undefined) {
-    const perLine = evaluatePerLine(rule, input, lines, scoped, lineScoped)
+    const perLine = evaluatePerLine(rule, input, lines, scoped, lineScoped, grants)
     if (perLine !== undefined) return perLine
   }
   return evaluateLines(rule, input, lines, scoped)
@@ -684,6 +692,25 @@ function lineScopedFact(rule: BillingRule): string | undefined {
 }
 
 const NOT_SUPPLIED: BillingFact = { kind: 'billing-fact', state: 'not-supplied' }
+const SOURCE_UNAVAILABLE: BillingFact = { kind: 'billing-fact', state: 'source-unavailable' }
+
+/** The authorization-grant facts of a compiled rule set, by fact name. */
+type AuthorizationGrants = ReadonlyMap<string, BillingAuthorizationGrantScope>
+
+/**
+ * The value of an authorization-grant fact for one line (cognovis/fhir-billing-core#62), never the case
+ * value: `source-unavailable` when the scope mapping does not name the line's coding, whatever the line
+ * states, so a stale projection never decides an unmapped service; `not-supplied` when the line states
+ * nothing; the stated value when it is one boolean, bare or in a `known` envelope, or a non-`known`
+ * envelope; else `source-unavailable`, since a list, a string or `null` is no grant decision.
+ */
+function authorizationGrantValue(grant: BillingAuthorizationGrantScope, line: BillingLine, stated: BillingFactValue | undefined): BillingFactValue {
+  if (line.code.system !== grant.system || !grant.codes.includes(line.code.code)) return SOURCE_UNAVAILABLE
+  if (stated === undefined) return NOT_SUPPLIED
+  if (typeof stated === 'boolean') return stated
+  if (isBillingFact(stated) && (stated.state !== 'known' || typeof stated.value === 'boolean')) return stated
+  return SOURCE_UNAVAILABLE
+}
 
 /**
  * The value a line states for the fact a line-scoped rule reads, or `undefined` when the line states
@@ -703,10 +730,11 @@ function lineFactValue(rule: BillingRule, line: BillingLine, name: string): Bill
  * rule reads: the class fact, a `requiredFacts` name or the `exceptWhen` fact. Each such line is
  * evaluated alone, gates included, with its values in place of the case facts, and a finding without
  * a line names it; the other lines are evaluated together on the case facts. Returns `undefined` when
- * no line states a value, so the rule is evaluated exactly as before. Findings keep the order of
- * their lines.
+ * no line states a value, so the rule is evaluated exactly as before. An authorization-grant class fact
+ * is always read from the line alone (see {@link authorizationGrantValue}); the decoder refuses one anywhere else.
+ * Findings keep the order of their lines.
  */
-function evaluatePerLine(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[], scoped: readonly BillingLine[], name: string): RuleFinding[] | undefined {
+function evaluatePerLine(rule: BillingRule, input: BillingCase, lines: readonly BillingLine[], scoped: readonly BillingLine[], name: string, grants: AuthorizationGrants): RuleFinding[] | undefined {
   const exception = rule.parameters.exceptWhen as { fact: string } | undefined
   // A diagnosis rule of `account` scope reads its fact from the case alone: no line states it, neither
   // for the predicate nor for a gate naming the same fact.
@@ -717,7 +745,8 @@ function evaluatePerLine(rule: BillingRule, input: BillingCase, lines: readonly 
     for (const gate of gates) {
       if (line.facts !== undefined && Object.hasOwn(line.facts, gate)) overlay[gate] = line.facts[gate]!
     }
-    const value = caseOnly ? undefined : lineFactValue(rule, line, name)
+    const grant = caseOnly ? undefined : grants.get(name)
+    const value = caseOnly ? undefined : grant !== undefined ? authorizationGrantValue(grant, line, lineFactValue(rule, line, name)) : lineFactValue(rule, line, name)
     if (value !== undefined) overlay[name] = value
     return Object.keys(overlay).length > 0 ? overlay : undefined
   })
@@ -1200,7 +1229,8 @@ function evaluateCase(compiled: CompiledRuleSet, input: BillingCase): CaseEvalua
   CASE_LINES.delete(input)
   let evaluated: RuleFinding[]
   try {
-    evaluated = activeRules.flatMap((rule) => attributed(rule, evaluateRule(rule, input)))
+    const grants: AuthorizationGrants = new Map((compiled.authorizationGrants ?? []).map((grant) => [grant.fact, grant]))
+    evaluated = activeRules.flatMap((rule) => attributed(rule, evaluateRule(rule, input, grants)))
   } finally {
     CASE_LINES.delete(input)
   }
